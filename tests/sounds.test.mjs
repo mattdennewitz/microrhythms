@@ -145,4 +145,12 @@ test('stripId3v2 strips single, v2.4-footer, and stacked ID3v2 tags while ignori
   // Truncated tag leaving fewer than 4 bytes leaves buffer untouched
   const truncated = makeId3Tag(3, 0, 64).subarray(0, 20);
   assert.equal(sounds.stripId3v2(truncated.buffer), truncated.buffer);
+
+  // Invalid ID3v2 version (< 2) or revision (0xff) leaves buffer untouched
+  const badVer = withV3.slice();
+  badVer[3] = 0;
+  assert.equal(sounds.stripId3v2(badVer.buffer), badVer.buffer);
+  const badRev = withV3.slice();
+  badRev[4] = 0xff;
+  assert.equal(sounds.stripId3v2(badRev.buffer), badRev.buffer);
 });

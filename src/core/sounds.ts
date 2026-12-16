@@ -261,7 +261,7 @@ function stripId3v2(buf: ArrayBuffer): ArrayBuffer {
   while (off + 10 <= b.length && b[off] === 0x49 && b[off + 1] === 0x44 && b[off + 2] === 0x33) {
     const ver = b[off + 3];
     const s0 = b[off + 6], s1 = b[off + 7], s2 = b[off + 8], s3 = b[off + 9];
-    if (ver > 4 || ((s0 | s1 | s2 | s3) & 0x80)) break;
+    if (ver < 2 || ver > 4 || b[off + 4] === 0xff || ((s0 | s1 | s2 | s3) & 0x80)) break;
     const tagSize = (s0 << 21) | (s1 << 14) | (s2 << 7) | s3;
     const footer = ver === 4 && (b[off + 5] & 0x10) ? 10 : 0;
     const next = off + 10 + tagSize + footer;

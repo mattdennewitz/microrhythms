@@ -572,7 +572,7 @@ export const view = {
     g.strokeStyle = `rgba(230,235,238,${(sel ? 0.85 : 0.5) * dim * (1 - 0.35 * this.extrude)})`;
     g.stroke(rims);
 
-    if (bh > 0) {
+    if (bh > 0 && !(shape === 'strata' && p.tracks <= 1)) {
       const beltPath = new Path2D();
       if (shape === 'belt') {
         this.ring(beltPath, X - bh, p.rIn, 0, TAU, beltSegs);
