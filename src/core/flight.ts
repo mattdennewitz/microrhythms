@@ -485,8 +485,8 @@ export const flight = {
       sensorGain: this.sensorGain, useChance: this.useChance };
   },
 
-  /** LOOP freezes the current ship pose, whether playing or stopped.
-   *  AS PLAYED (the default) renders what PLAY plays from bar 1:
+  /** LOOP (the default) freezes the current ship pose, whether playing or stopped.
+   *  AS PLAYED renders what PLAY plays from bar 1:
    *  - Autopilot, stopped: the paused path resumes when PLAY starts the song.
    *  - Autopilot, playing: the path as it has run since this PLAY.
    *  - By hand: the ship where it is (coasting to a stop if still drifting). */

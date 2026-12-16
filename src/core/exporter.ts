@@ -19,6 +19,9 @@ export interface ExportPlan {
   mode: ExportMode;
   startBeat: number;
   seed: number;
+  panModel: PanningModelType;
+  fxOn: boolean;
+  plateXs: number[];
   motions: Map<Plate, MotionSeg[]> | null;
   flight: ExportFlightCtx | null;
   clock: ClockSeg[];
@@ -115,7 +118,7 @@ function download(blob: Blob, name: string) {
 
 export const exporter = {
   phrases: 1,
-  mode: 'tail' as ExportMode,      // AS PLAYED | cyclic, warmed LOOP
+  mode: 'loop' as ExportMode,      // cyclic, warmed LOOP (default) | AS PLAYED ('tail')
   busy: false,
 
   seconds(): number { return this.phrases * stack.phraseBars * 4 * 60 / engine.bpm; },
@@ -159,7 +162,9 @@ export const exporter = {
       throwClock = E.throwClock.map((s: ThrowSeg) => ({ ...s, t0: s.t0 - t0 }));
     }
     const listenerPose = fl ? null : E.listenerPose(view);
-    const plan: ExportPlan = { bpm, bars, beats, mode, startBeat, seed: E.rollSeed, motions, flight: fl, clock, throwClock,
+    const plateXs = S.plates.map((p) => (fl ? fl.plateX(p) : view.plateX(p)));
+    const plan: ExportPlan = { bpm, bars, beats, mode, startBeat, seed: E.rollSeed, panModel: E.panModel, fxOn: E.fxOn,
+      plateXs, motions, flight: fl, clock, throwClock,
       listenerPose: listenerPose && { pos: listenerPose.pos.slice(), fwd: listenerPose.fwd.slice(), up: listenerPose.up.slice() },
       loopPlan: null, mix: { master: E.masterLevel, space: E.spaceLevel, fxWet: E.fxWet, levels: S.plates.map((p) => p.level) } };
     if (mode === 'loop') plan.loopPlan = E.captureLoop(plan);

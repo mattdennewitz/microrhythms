@@ -137,6 +137,9 @@ export interface RenderOpts {
   loop?: boolean;
   loopPlan?: LoopPlan | null;
   mix?: MixSnapshot | null;
+  panModel?: PanningModelType;
+  fxOn?: boolean;
+  plateXs?: number[] | null;
 }
 
 /** renderOffline's result: the rendered audio plus a few facts about it. */
@@ -220,6 +223,12 @@ export const engine = {
     const ctx = new AC({ latencyHint: 'interactive' });
     this.ctx = ctx;
     Object.assign(this, this.buildGraph(ctx));
+    const pose = flight && flight.on ? flight.pose() : this.listenerPose(view.frame > 0 ? view : view.homePose());
+    this.setListener(ctx, pose, false);
+    stack.plates.forEach((p, i) => {
+      const bus = this.buses[i];
+      if (bus) bus.tone.frequency.value = this.distanceTone(p, pose);
+    });
     return ctx;
   },
 
@@ -280,17 +289,18 @@ export const engine = {
     toRev.gain.value = 0.35;
     g.delayTone.connect(toRev).connect(g.revIn);
 
-    g.buses = stack.plates.map(() => this.makeBus(ctx, g));
+    g.buses = stack.plates.map((p) => this.makeBus(ctx, g, p.level));
     return g;
   },
 
-  makeBus(ctx: BaseAudioContext, g: Graph): Bus {
+  makeBus(ctx: BaseAudioContext, g: Graph, levelValue = 1): Bus {
     const input = ctx.createGain();
     const tone = ctx.createBiquadFilter();
     tone.type = 'lowpass';
     tone.frequency.value = 16000;
     tone.Q.value = 0.4;
     const level = ctx.createGain();
+    level.gain.value = levelValue;
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 256;
     const send = ctx.createGain();
@@ -807,9 +817,10 @@ export const engine = {
    *  windows from that snapshot instead of retaining every future grain. */
   captureLoop(this: { bpm: number; rollSeed: number; panModel: PanningModelType; fxOn: boolean },
     { seconds, beats = null, bpm = this.bpm, seed = this.rollSeed,
-      startBeat = 0, motions = null, flight = null, listenerPose = null, clock = null }: RenderOpts): LoopPlan {
+      startBeat = 0, motions = null, flight = null, listenerPose = null, clock = null,
+      panModel = this.panModel, fxOn = this.fxOn }: RenderOpts): LoopPlan {
     return captureLoopScore({ seconds, beats, bpm, seed, startBeat, motions, flight, listenerPose, clock,
-      panModel: this.panModel, fxOn: this.fxOn }, (score, onFire) => {
+      panModel, fxOn }, (score, onFire) => {
       const off: Engine = Object.create(engine);
       off.offline = true;
       off.bpm = score.bpm;
@@ -833,14 +844,15 @@ export const engine = {
   /** AS PLAYED runs once with a tail. LOOP repeats the captured events through
    *  one continuous graph, then extracts a warmed, sample-exact period. */
   async renderOffline(this: { bpm: number; rollSeed: number; masterLevel: number; fxWet: number; spaceLevel: number;
+    panModel: PanningModelType; fxOn: boolean;
     buildGraph(ctx: BaseAudioContext): Graph; captureLoop(opts: RenderOpts): LoopPlan },
     { seconds, beats = null, bpm = this.bpm, tail = 4, onlyPlate = null,
     seed = this.rollSeed, sampleRate = 48000, trace = false, startBeat = 0,
     motions = null, flight = null, listenerPose = null, clock = null, throwClock = null, onProgress = null,
-    loop = false, loopPlan = null, mix = null }: RenderOpts): Promise<RenderedBuffer> {
+    loop = false, loopPlan = null, mix = null, panModel = this.panModel, fxOn = this.fxOn, plateXs = null }: RenderOpts): Promise<RenderedBuffer> {
     const mx = mix ?? { master: this.masterLevel, space: this.spaceLevel, fxWet: this.fxWet, levels: stack.plates.map((p) => p.level) };
     const offClock = clock || [{ t0: 0, b0: startBeat, bps: bpm / 60 }];
-    const lp = loop ? loopPlan || this.captureLoop({ seconds, beats, bpm, seed, startBeat, motions, flight, listenerPose, clock: offClock }) : null;
+    const lp = loop ? loopPlan || this.captureLoop({ seconds, beats, bpm, seed, startBeat, motions, flight, listenerPose, clock: offClock, panModel, fxOn }) : null;
     if (lp) seconds = lp.seconds;
     else if (beats != null) {
       const tmp: Engine = Object.create(engine); tmp.clock = offClock;
@@ -895,6 +907,7 @@ export const engine = {
     off.motions = motions || new Map(stack.plates.map((p): [Plate, MotionSeg[]] => [p, [{ b0: 0, phi0: p.phase0, w: p.omega() }]]));
     off.flightRender = flight;
     if (flight) off.plateX = flight.plateX;
+    else if (plateXs) off.plateX = (p: Plate) => plateXs[p.index];
     off.sensorCursor = null;
     off.active = new Set();
     off.voices = 0;
@@ -904,6 +917,8 @@ export const engine = {
     off.offlineVoices = [];
     off.stats = { triggers: 0, dropped: 0, scheduled: 0 };
     off.rollSeed = seed >>> 0;
+    off.panModel = panModel;
+    off.fxOn = fxOn;
     off.onlyPlate = onlyPlate;
     off.trace = trace ? [] : null;
     stack.plates.forEach((_, i) => { off.buses[i].level.gain.value = mx.levels[i]; });

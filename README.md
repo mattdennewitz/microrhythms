@@ -114,7 +114,7 @@ fields. The ship is a **moving read head**:
 
 ## Output
 
-**EXPORT WAV** renders 1, 2 or 4 phrases in the selected mode. **LOOP** creates a
+**EXPORT WAV** renders 1, 2 or 4 phrases in the selected mode. **LOOP** (default) creates a
 fresh window from your **current position and plate pattern at the export click**,
 not the beginning of an earlier performance. It captures each plate's current phase
 and active speed, the current ship/listener position and orientation, flight
@@ -133,7 +133,7 @@ tail added onto the beginning. LOOP repeats this local window even when plate
 cycles do not divide its bar count. Fractional BPM is preserved in LOOP filenames;
 `from1` means local output bar 1, not PLAY's original bar 1.
 
-**AS PLAYED** (default) renders the performance from **PLAY's bar 1**, preserving
+**AS PLAYED** renders the performance from **PLAY's bar 1**, preserving
 recorded tempo changes (including tempo-synced THROW), plate motion and flight
 history while playing. Flight replay preserves the historical listener look
 direction and flight-on/off intervals: landing does not erase earlier flight, and

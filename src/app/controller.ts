@@ -238,7 +238,7 @@ export const app = {
 
   // ---------------------------------------------------------------- output
   setExportPhrases(n: number) { exporter.phrases = n; this.exportStatus = null; notify(); },
-  setExportMode(m: typeof exporter.mode) { exporter.mode = m; notify(); },
+  setExportMode(m: typeof exporter.mode) { exporter.mode = m; this.exportStatus = null; notify(); },
   exportSummary() {
     return `${exporter.phrases * stack.phraseBars} bars · ${exporter.seconds().toFixed(1)} s · ${exporter.mode === 'loop' ? 'current position & pattern at click, current project BPM' : 'performance from PLAY bar 1, plus 4 s tail'} · 24-bit 48 kHz`;
   },

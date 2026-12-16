@@ -3,15 +3,14 @@
  * (PageUp/PageDown change plate), Enter toggles a chip, Shift+Enter cycles its FX,
  * [ ] orbit, - = zoom, 0 resets the view. In flight, arrows look around. */
 import { useEffect, useRef } from 'react';
-import { stack } from '../core/stack';
 import { engine } from '../core/engine';
 import { history } from '../core/history';
 import { flight } from '../core/flight';
 import { view } from '../core/view';
-import { clamp } from '../core/util';
 import { app } from '../app/controller';
 import { notify } from '../app/store';
 import { startLoop } from '../app/loop';
+import { handleStageKeyDown, handleStageWheel } from './shared';
 
 export function Stage() {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -92,65 +91,13 @@ export function Stage() {
     }, { signal: ac.signal });
     window.addEventListener('blur', cancelDrag, { signal: ac.signal });
     document.addEventListener('visibilitychange', () => { if (document.hidden) cancelDrag(); }, { signal: ac.signal });
-    on('wheel', (e) => {
-      if (e.ctrlKey || e.metaKey) return; // browser/trackpad zoom is not camera zoom
-      e.preventDefault();
-      if (flight.on) {
-        flight.R = clamp(flight.R * Math.exp(-e.deltaY * 0.001), 0.06, 0.8);
-        notify(); // the SENSOR slider follows
-        return;
-      }
-      V.zoom = clamp(V.zoom * Math.exp(e.deltaY * 0.001), 0.45, 2.2);
-      notify();
-    }, { passive: false });
+    on('wheel', handleStageWheel, { passive: false });
     on('dblclick', () => { if (!flight.on) { V.dragYaw = 0; V.dragPitch = 0; V.zoom = 1; notify(); } });
 
     // ---- keyboard cell cursor
     on('focus', () => app.syncCell(true));
     on('blur', () => app.clearCell());
-    on('keydown', (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const c = app.cell;
-      let handled = true;
-      if (flight.on && e.key.startsWith('Arrow')) {
-        const d = 0.06;
-        if (e.key === 'ArrowLeft') flight.look(-d, 0); else if (e.key === 'ArrowRight') flight.look(d, 0);
-        else if (e.key === 'ArrowUp') flight.look(0, d); else flight.look(0, -d);
-      }
-      else if (e.key === 'ArrowLeft') { c.sector--; app.syncCell(true); }
-      else if (e.key === 'ArrowRight') { c.sector++; app.syncCell(true); }
-      else if (e.key === 'ArrowUp') { c.track++; app.syncCell(true); }
-      else if (e.key === 'ArrowDown') { c.track--; app.syncCell(true); }
-      else if (e.key === 'PageUp') { app.select(stack.selected + 1); app.syncCell(true); }
-      else if (e.key === 'PageDown') { app.select(stack.selected - 1); app.syncCell(true); }
-      else if (e.key === 'Enter') {
-        app.syncCell(false); // Global layer shortcuts may have changed the plate.
-        const p = stack.sel;
-        const chip = p.chips.find((x) => x.key === c.track * p.steps + c.sector);
-        if (e.shiftKey) {
-          if (chip) {
-            history.push('chip fx');
-            const fx = p.cycleFx(chip);
-            app.announce(`FX ${fx || 'none'}`);
-            app.toast(`${p.name} · T${c.track} S${c.sector} → ${fx || 'no fx'}`);
-          }
-        } else {
-          history.push('chip');
-          const added = p.toggleCell(c.track, c.sector);
-          app.toast(`${p.name} · chip ${added ? 'added' : 'removed'} at T${c.track} S${c.sector}`);
-          app.announce(`chip ${added ? 'added' : 'removed'}`);
-        }
-        app.syncCell(false);
-      }
-      else if (e.key === '[') V.dragYaw -= 0.08;
-      else if (e.key === ']') V.dragYaw += 0.08;
-      else if (e.key === '-') V.zoom = clamp(V.zoom * 1.1, 0.45, 2.2);
-      else if (e.key === '=' || e.key === '+') V.zoom = clamp(V.zoom / 1.1, 0.45, 2.2);
-      else if (e.key === '0') { V.dragYaw = 0; V.dragPitch = 0; V.zoom = 1; }
-      else handled = false;
-      // the window-level shortcut handler must not see keys the stack used
-      if (handled) { notify(); e.preventDefault(); e.stopPropagation(); }
-    });
+    on('keydown', handleStageKeyDown);
     return () => {
       cancelDrag();
       ac.abort();

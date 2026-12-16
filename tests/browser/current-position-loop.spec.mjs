@@ -337,3 +337,45 @@ test('actual PLAY and keyboard forward flight downloads the new B loop and stems
     await page.close();
   }
 });
+
+test('default export mode (no toggle): in-flight stationary while playing exports current B on first attempt without stop/start', async ({ page }, info) => {
+  // Fresh page load: verify exporter.mode defaults to 'loop' without calling setup's mode override
+  await page.goto('/');
+  await page.waitForFunction(() => Boolean(window.MR));
+  const initialMode = await page.evaluate(() => window.MR.exporter.mode);
+  assert.equal(initialMode, 'loop', 'default export mode must capture current position & pattern without requiring stop/start');
+
+  // Set up two distinct spatial locations (A = 400 Hz, B = 1400 Hz) while preserving default exporter.mode
+  await spatialFixture(page, { autopilot: false, playing: false });
+  await page.evaluate((m) => { window.MR.exporter.mode = m; }, initialMode);
+  try {
+    // Start playing while at A, then fly to B and stop moving (in-flight, stationary, audio playing)
+    await page.locator('#btn-play').click();
+    await page.waitForFunction(() => window.MR.engine.playing && window.MR.engine.songBeat(window.MR.engine.visualTime()) > 0.5);
+    await page.evaluate(() => { window.positionFixture.move(1); });
+    const state = await page.evaluate(() => ({
+      playing: window.MR.engine.playing,
+      flying: window.MR.flight.on,
+      speed: window.MR.flight.speed(),
+      mode: window.MR.exporter.mode,
+    }));
+    assert.equal(state.playing, true);
+    assert.equal(state.flying, true);
+    assert.equal(state.speed, 0);
+    assert.equal(state.mode, 'loop');
+
+    // First export attempt while still playing (no stop/start): must capture B (1400 Hz)
+    const firstAttempt = await downloaded(page, info, 'mix', 'default-mode-first-attempt-B.wav');
+    assertSource(firstAttempt, 'B', 'mix');
+
+    // Stopping and starting again and exporting must also produce B (1400 Hz)
+    await page.locator('#btn-play').click();
+    await page.locator('#btn-play').click();
+    await page.waitForFunction(() => window.MR.engine.playing && window.MR.engine.songBeat(window.MR.engine.visualTime()) > 0.25);
+    const afterRestart = await downloaded(page, info, 'mix', 'default-mode-after-restart-B.wav');
+    assertSource(afterRestart, 'B', 'mix');
+  } finally {
+    await page.evaluate(() => { if (window.MR.engine.playing) window.MR.engine.stop(); });
+    await page.close();
+  }
+});

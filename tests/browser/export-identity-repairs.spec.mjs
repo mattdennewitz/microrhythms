@@ -168,3 +168,95 @@ test('AS PLAYED THROW stems retain captured control-time automation after restar
     expect(result.following.members[i].pcmHash).not.toEqual(result.control.members[i].pcmHash);
   }
 });
+
+test('AS PLAYED stems snapshot fxOn and panModel across mid-export toggles, and live buses start at plate level', async ({ page }) => {
+  await setup(page, { mode: 'tail', audible: 2 });
+  const result = await page.evaluate(async () => {
+    const { engine, exporter, stack } = window.MR;
+    engine.fxOn = true;
+    engine.panModel = 'HRTF';
+    engine.setFxWet(0.6);
+    stack.plates[0].level = 0.35;
+    stack.plates[1].level = 0.85;
+    for (const plate of stack.plates.slice(0, 2)) {
+      for (let key = 0; key < 4; key++) plate.fxOverrides.set(key, 'reverse');
+      plate.assignFx();
+    }
+    const control = await window.audioFixture.stems();
+    let changed = false;
+    const edited = await window.audioFixture.stems({ onProgress(index, _count, _name, fraction) {
+      if (!changed && index === 0 && fraction === 1) {
+        changed = true;
+        engine.fxOn = false;
+        engine.panModel = 'equalpower';
+      }
+    } });
+    const following = await window.audioFixture.stems();
+
+    // Verify fresh live graph initializes bus levels directly to plate.level (not 1.0)
+    const testCtx = new OfflineAudioContext(2, 128, 48000);
+    const graph = engine.buildGraph(testCtx);
+    const busLevels = graph.buses.slice(0, 2).map((b) => b.level.gain.value);
+
+    return { control, edited, following, changed, busLevels, busy: exporter.busy };
+  });
+  expect(result.changed).toBe(true);
+  expect(result.busy).toBe(false);
+  expect(result.busLevels[0]).toBeCloseTo(0.35, 5);
+  expect(result.busLevels[1]).toBeCloseTo(0.85, 5);
+  expect(result.edited.members.map((m) => m.pcmHash)).toEqual(result.control.members.map((m) => m.pcmHash));
+  expect(result.following.members[1].pcmHash).not.toEqual(result.control.members[1].pcmHash);
+});
+
+test('renderOffline loop honors panModel/fxOn overrides, landed AS PLAYED stems snapshot plateX, and setExportMode clears status', async ({ page }) => {
+  await setup(page, { mode: 'tail', audible: 2 });
+  const result = await page.evaluate(async () => {
+    const { engine, exporter, stack, view, app } = window.MR;
+
+    // 1. renderOffline({ loop: true, panModel, fxOn }) without a prebuilt loopPlan must honor fxOn & panModel
+    engine.fxOn = true;
+    engine.panModel = 'HRTF';
+    for (const plate of stack.plates.slice(0, 2)) {
+      for (let key = 0; key < 4; key++) plate.fxOverrides.set(key, 'reverse');
+      plate.assignFx();
+    }
+    const withFx = await engine.renderOffline({ loop: true, beats: 4, fxOn: true, panModel: 'equalpower' });
+    const withoutFx = await engine.renderOffline({ loop: true, beats: 4, fxOn: false, panModel: 'equalpower' });
+    const hrtfNoFx = await engine.renderOffline({ loop: true, beats: 4, fxOn: false, panModel: 'HRTF' });
+    const hashBuf = (buf) => window.audioFixture.measureWav(exporter.encodeWav(buf)).pcmHash;
+
+    // 2. Landed AS PLAYED stems must snapshot plateX across mid-export SPACING (view.sep) changes
+    engine.fxOn = false;
+    engine.panModel = 'equalpower';
+    view.sep = view.sepTarget = 0.5;
+    const controlStems = await window.audioFixture.stems();
+    let sepChanged = false;
+    const editedStems = await window.audioFixture.stems({ onProgress(index, _count, _name, fraction) {
+      if (!sepChanged && index === 0 && fraction === 1) {
+        sepChanged = true;
+        view.sep = view.sepTarget = 2.4;
+      }
+    } });
+    const afterSepStems = await window.audioFixture.stems();
+
+    // 3. setExportMode clears stale exportStatus
+    app.exportStatus = 'saved stale.wav';
+    app.setExportMode('loop');
+    const statusAfterModeSwitch = app.exportStatus;
+
+    return {
+      loopFxHashes: [hashBuf(withFx), hashBuf(withoutFx), hashBuf(hrtfNoFx)],
+      sepChanged,
+      controlHashes: controlStems.members.map((m) => m.pcmHash),
+      editedHashes: editedStems.members.map((m) => m.pcmHash),
+      afterSepHashes: afterSepStems.members.map((m) => m.pcmHash),
+      statusAfterModeSwitch,
+    };
+  });
+  expect(result.loopFxHashes[0]).not.toEqual(result.loopFxHashes[1]);
+  expect(result.loopFxHashes[1]).not.toEqual(result.loopFxHashes[2]);
+  expect(result.sepChanged).toBe(true);
+  expect(result.editedHashes).toEqual(result.controlHashes);
+  expect(result.afterSepHashes[1]).not.toEqual(result.controlHashes[1]);
+  expect(result.statusAfterModeSwitch).toBeNull();
+});

@@ -10,6 +10,7 @@ import { view } from '../core/view';
 import { TAU, mod, pad, signed } from '../core/util';
 import { app } from '../app/controller';
 import { onFrame, useRevision } from '../app/store';
+import { muteButtonA11y } from './shared';
 
 type ReadoutPart = string | { kind: 'k' | 'big' | 'bold'; text: string };
 type ReadoutRow = ReadoutPart[];
@@ -169,10 +170,11 @@ function Meters() {
       {stack.plates.map((p, i) => {
         const m = (bars.current[i] = bars.current[i] || { bar: null, peak: null, v: null, hold: 0 });
         const muted = !p.audible(anySolo);
+        const mA11y = muteButtonA11y(p);
         return (
           <div className="meter-row" key={i}>
-            <button className={'mbtn' + (p.mute ? ' on' : '') + (p.solo ? ' solo' : '')} aria-pressed={p.mute ? 'true' : 'false'}
-              title={`Mute ${p.name} (shift-click: solo)`} aria-label={`Mute ${p.name}`}
+            <button className={'mbtn' + (p.mute ? ' on' : '') + (p.solo ? ' solo' : '')} aria-pressed={mA11y.pressed}
+              title={mA11y.title} aria-label={mA11y.label}
               onClick={(e) => app.meterMute(i, e.shiftKey)}>{p.solo ? 'S' : 'M'}</button>
             <button className={'meter' + (i === stack.selected ? ' sel' : '') + (muted ? ' muted' : '')}
               aria-label={`Select ${p.name}${muted ? ', muted' : ''}`} onClick={() => app.select(i)}>
