@@ -13,7 +13,7 @@ import { stack, type Plate, type Fragment } from './stack';
 import { sounds } from './sounds';
 import { flight, type FlightCtx, type ExportFlightCtx, type SensorCursor, type ShipWindow } from './flight';
 import { view } from './view';
-import type { Chip, MotionSeg, Pose } from './types';
+import type { Chip, ExtrudeShape, MotionSeg, Pose } from './types';
 import { captureLoopScore, type LoopGrain, type LoopPlan } from './loop-score';
 
 const LOOKAHEAD = 0.12;   // seconds scheduled ahead
@@ -140,6 +140,7 @@ export interface RenderOpts {
   panModel?: PanningModelType;
   fxOn?: boolean;
   plateXs?: number[] | null;
+  extrude?: { beltHalf: number; shape: ExtrudeShape } | null;
 }
 
 /** renderOffline's result: the rendered audio plus a few facts about it. */
@@ -206,6 +207,8 @@ export const engine = {
   plates(): Plate[] { return stack.plates; },
   restAt(p: Plate, B: number): boolean { return stack.restAt(p, B); },
   plateX(p: Plate): number { return view.plateX(p); },
+  beltHalf(): number { return view.beltHalf(); },
+  chipX(p: Plate, c: Chip): number { return view.chipX(p, c); },
   soundPool(p: Plate) { return sounds.poolFor(p); },
 
 
@@ -588,7 +591,7 @@ export const engine = {
     if (useChance && this.roll(p, c, B) > p.probFor(c)) return;
     // in flight, a fixed-head grain is as loud as it is close to the ship
     if (!sensor && fc) {
-      gainMul *= flight.proximityAt(fc.shipAt(t), p, c, headAngle, fc.falloff, this.plateX(p));
+      gainMul *= flight.proximityAt(fc.shipAt(t), p, c, headAngle, fc.falloff, this.chipX(p, c));
       if (gainMul < 0.004) return; // inaudible: don't spend a voice on it
     }
     const fx = this.fxOn ? c.fx : null;
@@ -644,7 +647,7 @@ export const engine = {
     g.fadeIn = p.fadeIn; g.fadeOut = p.fadeOut; g.choke = p.choke;
     g.reverse = !!opt.reverse; g.throw = !!opt.throw;
     g.sensor = !!opt.extra?.sensor; g.dist = opt.extra?.dist ?? null; g.head = headAngle;
-    g.x = this.plateX(p); g.y = c.radius * Math.sin(headAngle); g.z = -c.radius * Math.cos(headAngle);
+    g.x = this.chipX(p, c); g.y = c.radius * Math.sin(headAngle); g.z = -c.radius * Math.cos(headAngle);
     g.panModel = this.panModel;
     return this.scheduleGrain(g, when);
   },
@@ -767,7 +770,7 @@ export const engine = {
     const fc = context && (!activeAt || activeAt(at, before)) ? context : null;
     if (fc) {
       // flying: plates darken with distance along the axis from the ship
-      const ax = Math.abs(this.plateX(p) - pose.pos[0]);
+      const ax = Math.max(0, Math.abs(this.plateX(p) - pose.pos[0]) - this.beltHalf());
       return clamp(18000 * Math.exp(-ax * 1.1 / Math.max(0.2, fc.falloff)), 500, 18000);
     }
     const dx = this.plateX(p) - pose.pos[0], dy = -pose.pos[1], dz = -pose.pos[2];
@@ -818,9 +821,9 @@ export const engine = {
   captureLoop(this: { bpm: number; rollSeed: number; panModel: PanningModelType; fxOn: boolean },
     { seconds, beats = null, bpm = this.bpm, seed = this.rollSeed,
       startBeat = 0, motions = null, flight = null, listenerPose = null, clock = null,
-      panModel = this.panModel, fxOn = this.fxOn }: RenderOpts): LoopPlan {
+      panModel = this.panModel, fxOn = this.fxOn, extrude = null }: RenderOpts): LoopPlan {
     return captureLoopScore({ seconds, beats, bpm, seed, startBeat, motions, flight, listenerPose, clock,
-      panModel, fxOn }, (score, onFire) => {
+      panModel, fxOn, extrude }, (score, onFire) => {
       const off: Engine = Object.create(engine);
       off.offline = true;
       off.bpm = score.bpm;
@@ -835,6 +838,8 @@ export const engine = {
       off.plates = () => score.plates;
       off.restAt = score.restAt;
       off.plateX = score.plateX;
+      off.beltHalf = score.beltHalf;
+      off.chipX = score.chipX;
       off.soundPool = score.soundPool;
       off.fire = onFire;
       return off;
@@ -849,10 +854,10 @@ export const engine = {
     { seconds, beats = null, bpm = this.bpm, tail = 4, onlyPlate = null,
     seed = this.rollSeed, sampleRate = 48000, trace = false, startBeat = 0,
     motions = null, flight = null, listenerPose = null, clock = null, throwClock = null, onProgress = null,
-    loop = false, loopPlan = null, mix = null, panModel = this.panModel, fxOn = this.fxOn, plateXs = null }: RenderOpts): Promise<RenderedBuffer> {
+    loop = false, loopPlan = null, mix = null, panModel = this.panModel, fxOn = this.fxOn, plateXs = null, extrude = null }: RenderOpts): Promise<RenderedBuffer> {
     const mx = mix ?? { master: this.masterLevel, space: this.spaceLevel, fxWet: this.fxWet, levels: stack.plates.map((p) => p.level) };
     const offClock = clock || [{ t0: 0, b0: startBeat, bps: bpm / 60 }];
-    const lp = loop ? loopPlan || this.captureLoop({ seconds, beats, bpm, seed, startBeat, motions, flight, listenerPose, clock: offClock, panModel, fxOn }) : null;
+    const lp = loop ? loopPlan || this.captureLoop({ seconds, beats, bpm, seed, startBeat, motions, flight, listenerPose, clock: offClock, panModel, fxOn, extrude }) : null;
     if (lp) seconds = lp.seconds;
     else if (beats != null) {
       const tmp: Engine = Object.create(engine); tmp.clock = offClock;
@@ -906,8 +911,18 @@ export const engine = {
     off.clock = offClock;
     off.motions = motions || new Map(stack.plates.map((p): [Plate, MotionSeg[]] => [p, [{ b0: 0, phi0: p.phase0, w: p.omega() }]]));
     off.flightRender = flight;
-    if (flight) off.plateX = flight.plateX;
-    else if (plateXs) off.plateX = (p: Plate) => plateXs[p.index];
+    if (flight) {
+      off.plateX = flight.plateX;
+      off.beltHalf = () => flight.beltHalf;
+      off.chipX = flight.chipX;
+    } else if (plateXs || extrude) {
+      const bh = extrude?.beltHalf ?? view.beltHalf();
+      const shape = extrude?.shape ?? view.extrudeShape;
+      const px = plateXs ? (p: Plate) => plateXs[p.index] : (p: Plate) => view.plateX(p);
+      off.plateX = px;
+      off.beltHalf = () => bh;
+      off.chipX = (p: Plate, c: Chip) => px(p) + (bh > 0 ? view.chipDepthNorm(p, c, shape) * bh : 0);
+    }
     off.sensorCursor = null;
     off.active = new Set();
     off.voices = 0;

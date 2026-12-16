@@ -13,7 +13,7 @@ import { exporter, type ExportMode } from './exporter';
 import { sounds } from './sounds';
 import { history } from './history';
 import { ui } from './bridge';
-import type { FxType, Sound } from './types';
+import type { ExtrudeShape, FxType, Sound } from './types';
 import { PROJECT_FORMAT, PROJECT_VERSION, validateProject } from './project-format';
 
 export { validateProject } from './project-format';
@@ -30,7 +30,7 @@ export interface ProjectFile {
     evolveAmount: number; fxOn: boolean; fxWet: number; rollSeed: number;
     fxTypes: FxType[]; phraseBars: number; breaks: number; style: StyleName; selected: number;
   };
-  view: { sepTarget: number; mode: ViewMode; autoOrbit: boolean; dragYaw: number; dragPitch: number; zoom: number };
+  view: { sepTarget: number; mode: ViewMode; autoOrbit: boolean; dragYaw: number; dragPitch: number; zoom: number; extrudeTarget?: number; extrudeShape?: ExtrudeShape };
   plates: StackSnapshot;
   holds: boolean[];
   keep: { slots: Array<StackSnapshot | null>; active: number | null };
@@ -100,7 +100,7 @@ export const project = {
         evolveAmount: E.evolveAmount, fxOn: E.fxOn, fxWet: E.fxWet, rollSeed: E.rollSeed,
         fxTypes: S.fxTypes.slice(), phraseBars: S.phraseBars, breaks: S.breaks, style: S.style, selected: S.selected,
       },
-      view: { sepTarget: V.sepTarget, mode: V.mode, autoOrbit: V.autoOrbit, dragYaw: V.dragYaw, dragPitch: V.dragPitch, zoom: V.zoom },
+      view: { sepTarget: V.sepTarget, mode: V.mode, autoOrbit: V.autoOrbit, dragYaw: V.dragYaw, dragPitch: V.dragPitch, zoom: V.zoom, extrudeTarget: V.extrudeTarget, extrudeShape: V.extrudeShape },
       plates: S.snapshot(),
       holds: S.plates.map((p) => p.hold),
       keep: { slots: U.slots.map((s) => s ? copySnapshot(s) : null), active: U.activeSlot },
@@ -214,6 +214,9 @@ export const project = {
     V.dragYaw = v.dragYaw;
     V.dragPitch = v.dragPitch;
     V.zoom = v.zoom;
+    V.extrudeTarget = v.extrudeTarget ?? 0;
+    V.extrude = V.extrudeTarget;
+    V.extrudeShape = v.extrudeShape ?? 'belt';
 
     // flight
     const f = obj.flight;

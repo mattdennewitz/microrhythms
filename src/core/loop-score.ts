@@ -5,7 +5,7 @@ import { sounds } from './sounds';
 import { view } from './view';
 import { clamp, mulberry32 } from './util';
 import type { ExportFlightCtx } from './flight';
-import type { Chip, MotionSeg, Pose, Sound } from './types';
+import type { Chip, ExtrudeShape, MotionSeg, Pose, Sound } from './types';
 
 export interface LoopClockSeg { t0: number; b0: number; bps: number }
 export interface LoopGrain {
@@ -64,6 +64,7 @@ export interface LoopCaptureOptions {
   clock?: LoopClockSeg[] | null;
   panModel: PanningModelType;
   fxOn: boolean;
+  extrude?: { beltHalf: number; shape: ExtrudeShape } | null;
 }
 /** The engine supplies its existing crossing solver, with these frozen inputs. */
 export interface LoopScoreSnapshot {
@@ -77,6 +78,8 @@ export interface LoopScoreSnapshot {
   seed: number;
   restAt(p: Plate, B: number): boolean;
   plateX(p: Plate): number;
+  beltHalf(): number;
+  chipX(p: Plate, c: Chip): number;
   soundPool(p: Plate): Sound[];
 }
 export type LoopFire = (p: Plate, c: Chip, t: number, headAngle: number, B: number,
@@ -136,6 +139,10 @@ export function captureLoopScore(options: LoopCaptureOptions, makeScheduler: Loo
   const clock = (options.clock || [{ t0: 0, b0: startBeat, bps: bpm / 60 }]).map((s) => ({ ...s }));
   const flight = options.flight ? Object.freeze({ ...options.flight }) : null;
   const plateXs = stack.plates.map((p) => flight ? flight.plateX(p) : view.plateX(p));
+  const bh = flight ? flight.beltHalf : (options.extrude?.beltHalf ?? view.beltHalf());
+  const shape = options.extrude?.shape ?? view.extrudeShape;
+  const chipXFor = (pl: Plate, x: number, c: Chip): number =>
+    flight ? flight.chipX(pl, c) : x + (bh > 0 ? view.chipDepthNorm(pl, c, shape) * bh : 0);
   const restSettings = { breaks: stack.breaks, phraseBars: stack.phraseBars };
   const rest = stack.restAt;
   const restAt = (p: Plate, B: number) => rest.call(restSettings, p, B);
@@ -168,11 +175,13 @@ export function captureLoopScore(options: LoopCaptureOptions, makeScheduler: Loo
   const snapshot = (p: PlateScore, chips: Chip[]): LoopScoreSnapshot => {
     const plate: Plate = Object.assign(Object.create(Object.getPrototypeOf(p.frozen)), p.frozen, { chips });
     return { plates: [plate], motions: new Map([[plate, p.motion]]), clock, flight, panModel, fxOn, bpm, seed,
-      restAt, plateX: () => p.x, soundPool: () => p.pool };
+      restAt, plateX: () => p.x, beltHalf: () => bh,
+      chipX: (pl: Plate, c: Chip) => chipXFor(pl, p.x, c),
+      soundPool: () => p.pool };
   };
   // The clock helper also works for an entirely silent score.
   const clockScore: LoopScoreSnapshot = { plates: [], motions: new Map(), clock, flight, panModel, fxOn, bpm, seed,
-    restAt, plateX: () => 0, soundPool: () => [] };
+    restAt, plateX: () => 0, beltHalf: () => bh, chipX: () => 0, soundPool: () => [] };
   const timing = makeScheduler(clockScore, () => {});
   const endBeat = options.beats == null ? timing.beatAt(options.seconds!) : startBeat + options.beats;
   const seconds = timing.timeAtBeat(endBeat);
@@ -208,7 +217,7 @@ export function captureLoopScore(options: LoopCaptureOptions, makeScheduler: Loo
             amp: p.frozen.gainFor(c) * 1.1,
             fadeIn: p.frozen.fadeIn, fadeOut: p.frozen.fadeOut, choke: p.frozen.choke,
             reverse, throw: fx === 'throw', sensor: false, dist: null, head: 0,
-            x: p.x, y: 0, z: 0, panModel };
+            x: chipXFor(p.frozen, p.x, c), y: 0, z: 0, panModel };
           group.set(c, { grain: Object.freeze(grain), probability: p.frozen.probFor(c), subgrain: k,
             chipOrder: chipOrders.get(c)!, gainMul: subdivided ? 1 - k * 0.12 : 1 });
           templateCount++;
@@ -247,7 +256,7 @@ export function captureLoopScore(options: LoopCaptureOptions, makeScheduler: Loo
     const fc = flight && (!listenerActiveAt || listenerActiveAt(time)) ? flight : null;
     // Tones retain bus order, including currently inaudible plates.
     const tones = plateXs.map((x) => {
-      return fc ? clamp(18000 * Math.exp(-Math.abs(x - pose.pos[0]) * 1.1 / Math.max(0.2, fc.falloff)), 500, 18000)
+      return fc ? clamp(18000 * Math.exp(-Math.max(0, Math.abs(x - pose.pos[0]) - bh) * 1.1 / Math.max(0.2, fc.falloff)), 500, 18000)
         : clamp(18000 * Math.exp(-(Math.hypot(x - pose.pos[0], pose.pos[1], pose.pos[2]) - 4.5) * 0.32), 700, 18000);
     });
     Object.freeze(pose.pos); Object.freeze(pose.fwd); Object.freeze(pose.up);
@@ -284,7 +293,7 @@ export function captureLoopScore(options: LoopCaptureOptions, makeScheduler: Loo
         ^ Math.imul(Math.round(B * 1000) + 7, 0x165667b1)) >>> 0)() > template.probability) return;
       if (!sensor && fc) {
         const ship = fc.shipAt(t);
-        const d = Math.hypot(ship[0] - s.plate.x, ship[1] - c.radius * Math.sin(head), ship[2] + c.radius * Math.cos(head));
+        const d = Math.hypot(ship[0] - template.grain.x, ship[1] - c.radius * Math.sin(head), ship[2] + c.radius * Math.cos(head));
         gainMul *= 1 / (1 + (d / fc.falloff) ** 2);
         if (gainMul < 0.004) return;
       }

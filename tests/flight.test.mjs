@@ -18,6 +18,7 @@ function fixture(t) {
     yaw: 0, pitch: 0, lookYaw: 0, lookPitch: 0, thrust: 3, keys: new Set(), hist: [], track: [], knots: [],
     blend: null, prevAp: null, ap: { t0: 10, tau0: 0, speed: 1 }, fwdSmooth: [1, 0, 0] });
   view.orbitPose = { pos: [8, 2, 1], fwd: [-1, 0, 0], up: [0, 1, 0], right: [0, 0, -1] };
+  Object.assign(view, { sep: 1.25, sepTarget: 1.25, extrude: 0, extrudeTarget: 0, extrudeShape: 'belt' });
 }
 
 function near(actual, expected, tolerance = 1e-12) {
@@ -263,4 +264,120 @@ test('captured autopilot listener retains its old anchor until the audible path 
   for (let i = 0; i < cases.length; i++) near(ctx.poseAt(cases[i][0]).pos, expected[i]);
   flight.prevAp.speed = 99; flight.ap.speed = 99; flight.ap.tau0 = 90;
   for (let i = 0; i < cases.length; i++) near(ctx.poseAt(cases[i][0]).pos, expected[i]);
+});
+
+test('extruded scanPlate slices distinct chip subsets across depth for belt, helix, and strata and stays split-invariant', (t) => {
+  fixture(t);
+  const p = stack.plates[0];
+  Object.assign(p, { x: 0, rIn: 0.4, rOut: 0.8, tracks: 3, steps: 8, dir: 1 });
+  const frontChip = { ...p.chips[0], key: 0, track: 0, sector: 0, angle: 0, radius: 0.5, uDepth: 0 };
+  const backChip = { ...p.chips[0], key: 2 * 8 + 7, track: 2, sector: 7, angle: 0.5, radius: 0.7, uDepth: 1 };
+  p.chips = [frontChip, backChip];
+  const seg = { b0: 0, phi0: -0.5, w: 1 };
+  view.sep = 1;
+  const X = view.plateX(p);
+
+  for (const shape of ['belt', 'helix', 'strata']) {
+    view.extrude = 1;
+    view.extrudeShape = shape;
+    const bh = view.beltHalf();
+    assert.ok(bh > 0);
+    const r = 0.6;
+    const frontHits = [], backHits = [], whole = [], split = [];
+    const posFront = [X - bh, 0, -r], posBack = [X + bh, 0, -r];
+    flight.scanPlate(p, seg, 0, 1.5, posFront, posFront, 0.2, frontHits);
+    flight.scanPlate(p, seg, 0, 1.5, posBack, posBack, 0.2, backHits);
+    assert.deepEqual(frontHits.map(h => h.c), [frontChip], `${shape} front slice`);
+    assert.deepEqual(backHits.map(h => h.c), [backChip], `${shape} back slice`);
+
+    const mid = [X, 0, -r];
+    flight.scanPlate(p, seg, 0, 1.5, posFront, posBack, 0.2, whole);
+    flight.scanPlate(p, seg, 0, 0.75, posFront, mid, 0.2, split);
+    flight.scanPlate(p, seg, 0.75, 1.5, mid, posBack, 0.2, split);
+    assert.deepEqual(split.map(h => h.B), whole.map(h => h.B), `${shape} split invariance`);
+  }
+
+  view.extrude = 0;
+  const flatHits = [];
+  flight.scanPlate(p, seg, 0, 1.5, [X, 0, -0.6], [X, 0, -0.6], 0.2, flatHits);
+  assert.deepEqual(flatHits.map(h => h.c), [frontChip, backChip]);
+});
+
+test('exportCtx freezes beltHalf and chipX against live view extrusion edits', (t) => {
+  fixture(t);
+  view.extrude = 0.8; view.extrudeTarget = 0.8; view.extrudeShape = 'strata';
+  const p = stack.plates[0];
+  const c = { ...p.chips[0], track: 0, sector: 0, uDepth: 0.1 };
+  p.chips = [c];
+  const expectedX = view.chipX(p, c);
+  const expectedBh = view.beltHalf();
+  const loop = flight.exportCtx('loop');
+  const tail = flight.exportCtx('tail');
+
+  view.extrude = 0; view.extrudeTarget = 0; view.extrudeShape = 'belt'; view.sep = 2.4;
+  assert.equal(loop.beltHalf, expectedBh);
+  assert.equal(tail.beltHalf, expectedBh);
+  assert.equal(loop.chipX(p, c), expectedX);
+  assert.equal(tail.chipX(p, c), expectedX);
+});
+
+test('flight.teleport lands inside an audible belt, zeroes velocity, switches to manual, and marks a hard replay boundary', (t) => {
+  fixture(t);
+  view.extrude = 0.75; view.extrudeTarget = 0.75; view.extrudeShape = 'belt';
+  flight.on = true; flight.autopilot = true; flight.vel = [2, -1, 0.5];
+  flight.histStart();
+  const E = { sensorCursor: null, timeAtBeat: B => 10 + B };
+  flight.prepareWindow(E, 0, 1);
+  const preJumpPos = E.sensorCursor.pos.slice();
+  assert.ok(E.sensorCursor);
+  engine.sensorCursor = { t: 11, pos: [0, 0, 0] };
+
+  engine.ctx.currentTime = 11;
+  const dest = flight.teleport();
+  const X = view.plateX(dest.plate);
+  const bh = view.beltHalf();
+  const r = Math.hypot(flight.pos[1], flight.pos[2]);
+
+  assert.equal(flight.on, true);
+  assert.equal(flight.autopilot, false);
+  assert.deepEqual(flight.vel, [0, 0, 0]);
+  assert.equal(engine.sensorCursor, null);
+  assert.ok(Math.abs(dest.dx) <= bh + 1e-9);
+  assert.ok(Math.abs(flight.pos[0] - X - dest.dx) < 1e-12);
+  assert.ok(r >= Math.max(0.12, dest.plate.rIn) - 1e-9 && r <= dest.plate.rOut + 1e-9);
+  assert.equal(flight.near?.plate, dest.plate);
+
+  E.sensorCursor = null;
+  flight.prepareWindow(E, 1, 2);
+  const ctx = flight.exportCtx('tail');
+  near(ctx.shipAt(1, true), preJumpPos);
+  near(ctx.shipAt(1), flight.pos);
+
+  // Also works when landed
+  flight.on = false;
+  const destFromLanded = flight.teleport();
+  assert.equal(flight.on, true);
+  assert.equal(flight.autopilot, false);
+  assert.ok(stack.plates.includes(destFromLanded.plate));
+});
+
+test('AS PLAYED replay holds pre-jump pose until teleport and never ramps across the discontinuity', (t) => {
+  fixture(t);
+  view.extrude = 0.8; view.extrudeTarget = 0.8; view.extrudeShape = 'belt';
+  flight.on = true; flight.autopilot = false;
+  const prePose = { pos: [0.5, 0.2, -0.4], fwd: [1, 0, 0], up: [0, 1, 0] };
+  flight.pos = prePose.pos.slice();
+  flight.histStart();
+  flight.recordSample(10.5, prePose);
+
+  engine.ctx.currentTime = 11;
+  flight.teleport();
+  const postPos = flight.pos.slice();
+  assert.notDeepEqual(postPos, prePose.pos);
+
+  const ctx = flight.exportCtx('tail');
+  near(ctx.poseAt(0.75).pos, prePose.pos);
+  near(ctx.poseAt(1 - 1e-6).pos, prePose.pos);
+  near(ctx.poseAt(1, true).pos, prePose.pos);
+  near(ctx.poseAt(1, false).pos, postPos);
 });

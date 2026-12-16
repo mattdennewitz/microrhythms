@@ -59,6 +59,8 @@ function onKeyDown(e: KeyboardEvent) {
   else if (letter === 'h') app.toggleHold();
   else if (letter === 's') app.toggleMode();
   else if (letter === 'o') app.toggleOrbit();
+  else if (letter === 'b') { if (sh) app.cycleExtrudeShape(); else app.toggleExtrude(); }
+  else if (letter === 't') app.teleportFlight();
   else if (letter === 'p') app.togglePanel();
   else if (letter === 'r') { if (sh) app.regenAll(); else app.regen(); }
   else if (letter === 'm') { if (sh) app.mutateAll(); else app.toggleMute(); }

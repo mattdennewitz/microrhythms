@@ -3,6 +3,7 @@
  * and inline flight sliders without opening or scrolling a sidebar. */
 import { useEffect, useRef } from 'react';
 import { flight } from '../core/flight';
+import { view } from '../core/view';
 import { signed } from '../core/util';
 import { app } from '../app/controller';
 import { notify, onFrame } from '../app/store';
@@ -18,8 +19,10 @@ export function FlightBar() {
       const el = readoutRef.current;
       if (!el) return;
       const n = flight.near;
+      const belt = view.beltHalf() > 0;
+      const fieldTag = !n?.inside ? '' : belt ? ` · IN BELT ${n.inSlice}/${n.totalChips}` : ' · IN FIELD';
       const next = n
-        ? `NEAR ${n.plate.name} · ΔX ${signed(n.dx, 2)}${n.inside ? ' · IN FIELD' : ''} · FLAM ${signed(n.flamMs, 1)} MS (${signed(n.steps, 2)} STEP)`
+        ? `NEAR ${n.plate.name} · ΔX ${signed(n.dx, 2)}${fieldTag} · FLAM ${signed(n.flamMs, 1)} MS (${signed(n.steps, 2)} STEP)`
         : `OPEN SPACE · SPD ${flight.speed().toFixed(2)} U/S`;
       if (next !== last) {
         last = next;
@@ -45,6 +48,18 @@ export function FlightBar() {
           </Toggle>
           <button id="btn-flight-restart" type="button" title="Restart flight path at first plate" onClick={() => app.restartFlightPath()}>
             ↺ RESTART
+          </button>
+          <button id="btn-flight-teleport" type="button" title="Teleport to a random spot in the belt (T)" onClick={() => app.teleportFlight()}>
+            ⌖ TELEPORT
+          </button>
+          <button
+            id="btn-extrude-shape"
+            type="button"
+            className={view.extrudeTarget > 0 ? 'on' : undefined}
+            title="Cycle 3D belt shape: BELT / HELIX / STRATA (⇧B)"
+            onClick={() => app.cycleExtrudeShape()}
+          >
+            {`SHAPE: ${view.extrudeShape.toUpperCase()}`}
           </button>
           <HoldButton id="dock-fwd" k="w" title="Hold: thrust forward (W)">▲ THRUST</HoldButton>
           <HoldButton id="dock-back" k="s" title="Hold: reverse (S)">▼ REV</HoldButton>
@@ -74,6 +89,10 @@ export function FlightBar() {
         <Slider
           id="thrust" label="SPEED" min={0.25} max={3} step={0.05} reset={1} value={flight.thrust}
           fmt={(v) => `×${v.toFixed(2)}`} onInput={(v) => set(() => flight.setThrust(v))}
+        />
+        <Slider
+          id="extrude" label="BELT" min={0} max={1} step={0.01} reset={0} value={view.extrudeTarget}
+          fmt={(v) => (v === 0 ? 'FLAT' : pct(v))} onInput={(v) => app.setExtrude(v)}
         />
       </div>
     </section>

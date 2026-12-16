@@ -55,7 +55,7 @@ function fixture(t) {
   const state = { bounds: { left: 0, top: 0, width: 400, height: 300 } };
   Object.assign(view, {
     canvas: { getBoundingClientRect: () => state.bounds },
-    w: 800, h: 600, dpr: 2, sep: 1,
+    w: 800, h: 600, dpr: 2, sep: 1, extrude: 0, extrudeTarget: 0, extrudeShape: 'belt',
     pos: [10, 0, 0], fwd: [-1, 0, 0], right: [0, 0, -1], up: [0, 1, 0],
     F: 800, cx: 400, cy: 300, near: 0.2,
   });
@@ -154,3 +154,40 @@ for (const layout of [
     assert.notDeepEqual(view.orbitPose.pos, view.pos);
   });
 }
+
+test('chipXOffset handles belt, helix (both directions), strata, and flat zero extrusion', (t) => {
+  const { plate } = fixture(t);
+  Object.assign(plate, { steps: 5, tracks: 3, dir: 1 });
+  view.sep = 1; view.extrude = 1;
+  const bh = view.beltHalf();
+  assert.equal(view.chipXOffset(plate, { sector: 0, track: 0, uDepth: 0.25 }, 0), 0);
+  assert.ok(Math.abs(view.chipXOffset(plate, { sector: 0, track: 0, uDepth: 0.25 }, 1, 1, 'belt') - (-0.5 * bh)) < 1e-12);
+  assert.ok(Math.abs(view.chipXOffset(plate, { sector: 0, track: 0, uDepth: 0.5 }, 1, 1, 'helix') - (-bh)) < 1e-12);
+  assert.ok(Math.abs(view.chipXOffset(plate, { sector: 4, track: 0, uDepth: 0.5 }, 1, 1, 'helix') - bh) < 1e-12);
+  plate.dir = -1;
+  assert.ok(Math.abs(view.chipXOffset(plate, { sector: 0, track: 0, uDepth: 0.5 }, 1, 1, 'helix') - bh) < 1e-12);
+  assert.ok(Math.abs(view.chipXOffset(plate, { sector: 2, track: 0, uDepth: 0.5 }, 1, 1, 'strata') - (-bh)) < 1e-12);
+  assert.ok(Math.abs(view.chipXOffset(plate, { sector: 2, track: 2, uDepth: 0.5 }, 1, 1, 'strata') - bh) < 1e-12);
+});
+
+test('pick hits projected 3D extruded chips and falls back to disc planes on empty space', (t) => {
+  const { plate, state } = fixture(t);
+  plate.micro = plate.swing = 0;
+  const chip = plate.chips.find(c => c.key === 0);
+  chip.uDepth = 1;
+  plate.chips = [chip];
+  plate.refresh();
+  view.extrude = 1; view.extrudeTarget = 1; view.extrudeShape = 'belt';
+  const point = view.pp(view.chipX(plate, chip), chip.radius, chip.angle);
+  assert.ok(point);
+  const hit = view.pick(point[0] * state.bounds.width / view.w, point[1] * state.bounds.height / view.h, 0, false);
+  assert.equal(hit?.chip, chip);
+  assert.equal(hit?.plate, plate);
+
+  // Empty sector 8 at center plane x=0 falls back to disc ray picking
+  const emptyPt = view.pp(0, 0.6, 8 * 2 * Math.PI / plate.steps);
+  const emptyHit = view.pick(emptyPt[0] * state.bounds.width / view.w, emptyPt[1] * state.bounds.height / view.h, 0, false);
+  assert.equal(emptyHit?.chip, null);
+  assert.equal(emptyHit?.sector, 8);
+  assert.equal(emptyHit?.inAnnulus, true);
+});

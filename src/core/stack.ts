@@ -200,12 +200,13 @@ export class Plate {
         const key = t * n + c.i;
         const ov = this.overrides.get(key);
         const on = ov === undefined ? active.has(c.i) : ov;
+        const uDepth = mulberry32((this.seed ^ Math.imul(key + 1, 0x9e3779b1)) >>> 0)();
         const chip: Chip = {
           key, track: t, sector: c.i, E: c.E, isBeat: c.isBeat, beatScore: c.score, accent: c.accent,
           trackOff, trackPitch,
           uOff: c.uOff, uDur: c.uDur, uPitch: c.uPitch, uMicro: c.uMicro,
           uGain: c.uGain, uProb: c.uProb, srcPick: c.srcPick,
-          uFx: c.uFx, uFxType: c.uFxType, uFxN: c.uFxN,
+          uFx: c.uFx, uFxType: c.uFxType, uFxN: c.uFxN, uDepth,
           fx: null, fxN: 2,
           angle: 0, radius: 0, lastFire: -1e9,
         };

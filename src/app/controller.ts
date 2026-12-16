@@ -1,7 +1,7 @@
 /* App actions and UI state: everything the panel, keys and pointer can do.
  * Components render from the core singletons plus this state, and call these
  * actions; every action that changes something ends with `notify()`. */
-import { clamp, mod } from '../core/util';
+import { clamp, mod, signed } from '../core/util';
 import { stack, type StackSnapshot, type StyleName } from '../core/stack';
 import { sounds } from '../core/sounds';
 import { engine, type Capture, type Switch } from '../core/engine';
@@ -11,7 +11,7 @@ import { project } from '../core/project';
 import { flight } from '../core/flight';
 import { view } from '../core/view';
 import { registerUi } from '../core/bridge';
-import type { FxType } from '../core/types';
+import type { ExtrudeShape, FxType } from '../core/types';
 import { notify } from './store';
 
 const NARROW = 760;
@@ -20,6 +20,7 @@ export const app = {
   // ---------------------------------------------------------------- UI state
   slots: [null, null, null, null] as Array<StackSnapshot | null>,
   activeSlot: null as number | null,
+  lastExtrude: 0.65,
   shortcuts: true,               // single-key shortcuts (WCAG 2.1.4: can be turned off)
   panelHidden: true,
   dragover: false,
@@ -109,6 +110,39 @@ export const app = {
     this.toast('flight path restarts at the first plate');
   },
   toggleSensorChance() { flight.useChance = !flight.useChance; notify(); },
+  teleportFlight() {
+    const dest = flight.teleport();
+    const msg = `teleported → ${dest.plate.name} · ΔX ${signed(dest.dx, 2)} · manual (C autopilot)`;
+    this.toast(msg);
+    this.announce(msg);
+  },
+  setExtrude(v: number) {
+    const next = clamp(v, 0, 1);
+    if (next > 0) this.lastExtrude = next;
+    view.extrudeTarget = next;
+    notify();
+  },
+  setExtrudeShape(shape: ExtrudeShape) {
+    view.extrudeShape = shape;
+    notify();
+  },
+  cycleExtrudeShape() {
+    const order: ExtrudeShape[] = ['belt', 'helix', 'strata'];
+    const next = order[(order.indexOf(view.extrudeShape) + 1) % order.length];
+    view.extrudeShape = next;
+    this.toast(`belt shape · ${next.toUpperCase()}`);
+    notify();
+  },
+  toggleExtrude() {
+    const on = view.extrudeTarget > 0;
+    const next = on ? 0 : (this.lastExtrude > 0 ? this.lastExtrude : 0.65);
+    view.extrudeTarget = next;
+    const msg = next > 0
+      ? `3D belt extrusion ${Math.round(next * 100)}% (${view.extrudeShape.toUpperCase()})`
+      : '3D belt extrusion flat';
+    this.toast(msg);
+    this.announce(msg);
+  },
   /** Hold-to-thrust from the on-canvas dock (touch / mouse). */
   holdKey(key: string, down: boolean) {
     if (down) {

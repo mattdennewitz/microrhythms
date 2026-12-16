@@ -9,13 +9,13 @@ import { stack, type Plate } from './stack';
 import { engine } from './engine';
 import { flight } from './flight';
 import { ui } from './bridge';
-import type { Chip } from './types';
+import type { Chip, ExtrudeShape } from './types';
 
 const DEG = Math.PI / 180;
 
 type Vec = number[];
 /** [sx, sy, depth, pxPerUnit] */
-type Projected = number[];
+type Projected = ArrayLike<number>;
 
 const sub = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -40,11 +40,16 @@ function cameraPose(yaw: number, pitch: number, dist: number, target: Vec): Came
 }
 
 interface ChipGeometry {
-  a: number; hwA: number; th: number;
-  q0: Projected; q1: Projected; q2: Projected; q3: Projected;
+  a: number; hwA: number; th: number; x: number;
+  r0: number; r1: number; a0: number; a1: number;
+  q0: Float64Array; q1: Float64Array; q2: Float64Array; q3: Float64Array;
 }
-// Drawing and picking are synchronous; reuse the result rather than allocating a
-// bounds object for every chip on every frame. Projected vertices remain separate.
+// Drawing and picking are synchronous; reuse scratch buffers rather than allocating
+// geometry objects or vertex arrays for every chip/ring point on every frame.
+const prOut = new Float64Array(4);
+const cg0 = new Float64Array(4), cg1 = new Float64Array(4), cg2 = new Float64Array(4), cg3 = new Float64Array(4);
+const cgCam = new Float64Array(12);
+const du0 = new Float64Array(4), du1 = new Float64Array(4), du2 = new Float64Array(4), du3 = new Float64Array(4);
 const chipGeometry = {} as ChipGeometry;
 const edgeSide = (a: Projected, b: Projected, x: number, y: number): number =>
   (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
@@ -68,8 +73,8 @@ export interface PickHit {
 export interface ViewHover { plate: Plate; chip: Chip }
 export interface CursorCell { plate: Plate; track: number; sector: number }
 
-/** Chip paths batched by brightness (indices 0..4) plus two extra layers. */
-type Buckets = Path2D[] & { outline: Path2D; dots: Path2D };
+/** Chip paths batched by brightness (indices 0..4) plus extra layers. */
+type Buckets = Path2D[] & { outline: Path2D; dots: Path2D; prism: Path2D };
 interface Flash { x: number; y: number; s: number; k: number }
 type Glyph = (ch: string, r: number, a: number, flip: boolean) => void;
 
@@ -78,7 +83,10 @@ export const view = {
   yaw: HOME.yaw, pitch: HOME.pitch, dist: HOME.dist, target: HOME.target.slice(),
   dragYaw: 0, dragPitch: 0, zoom: 1,
   autoOrbit: true,
+  MAX_BELT_HALF: 0.42,
   sep: 1.25, sepTarget: 1.25,
+  extrude: 0, extrudeTarget: 0,
+  extrudeShape: 'belt' as ExtrudeShape,
   mode: 'ORBIT' as ViewMode,
   pos: [0, 0, 0] as Vec, fwd: [0, 0, -1] as Vec, right: [1, 0, 0] as Vec, up: [0, 1, 0] as Vec, F: 800, cx: 0, cy: 0,
   orbitPose: cameraPose(HOME.yaw, HOME.pitch, HOME.dist, HOME.target),
@@ -162,6 +170,32 @@ export const view = {
   // ------------------------------------------------------------ camera
   plateX(p: Plate): number { return p.x * this.sep; },
 
+  beltHalf(sep?: number, extrude?: number): number {
+    const e = extrude ?? this.extrude, s = sep ?? this.sep;
+    return e > 0 ? this.MAX_BELT_HALF * e * s : 0;
+  },
+  chipDepthNorm(p: Plate, c: Pick<Chip, 'sector' | 'track' | 'uDepth'>, shape?: ExtrudeShape): number {
+    const sh = shape ?? this.extrudeShape;
+    if (sh === 'helix') {
+      if (p.steps <= 1) return 0;
+      const t = c.sector / (p.steps - 1);
+      return (p.dir >= 0 ? t : 1 - t) * 2 - 1;
+    }
+    if (sh === 'strata') {
+      if (p.tracks <= 1) return 0;
+      return (c.track / (p.tracks - 1)) * 2 - 1;
+    }
+    return (c.uDepth ?? 0.5) * 2 - 1;
+  },
+  chipXOffset(p: Plate, c: Pick<Chip, 'sector' | 'track' | 'uDepth'>, extrude?: number, sep?: number, shape?: ExtrudeShape): number {
+    const e = extrude ?? this.extrude;
+    if (e <= 0) return 0;
+    return this.chipDepthNorm(p, c, shape) * this.beltHalf(sep, e);
+  },
+  chipX(p: Plate, c: Pick<Chip, 'sector' | 'track' | 'uDepth'>): number {
+    return this.plateX(p) + this.chipXOffset(p, c);
+  },
+
   poseFor(yaw: number, pitch: number, dist: number, target: Vec): CameraPose {
     return cameraPose(yaw, pitch, dist, target);
   },
@@ -169,6 +203,7 @@ export const view = {
 
   updateCamera(sec: number): void {
     this.sep = lerp(this.sep, this.sepTarget, 0.06);
+    this.extrude = Math.abs(this.extrude - this.extrudeTarget) < 1e-4 ? this.extrudeTarget : lerp(this.extrude, this.extrudeTarget, 0.08);
     const orbit = this.autoOrbit ? 1 : 0;
     this.orbitPhase = (this.orbitPhase || 0) + orbit * 0.0028;
     const ay = Math.sin(this.orbitPhase) * 9 * DEG;
@@ -215,16 +250,25 @@ export const view = {
   },
 
   // returns [sx, sy, depth, pxPerUnit] or null
-  project(x: number, y: number, z: number): Projected | null {
+  projectInto(x: number, y: number, z: number, out: Float64Array, camOut?: Float64Array, camOff = 0): boolean {
     const dx = x - this.pos[0], dy = y - this.pos[1], dz = z - this.pos[2];
     const zc = dx * this.fwd[0] + dy * this.fwd[1] + dz * this.fwd[2];
-    if (zc < (this.near || 0.2)) return null;
+    if (zc < (this.near || 0.2)) return false;
     const xc = dx * this.right[0] + dy * this.right[1] + dz * this.right[2];
     const yc = dx * this.up[0] + dy * this.up[1] + dz * this.up[2];
     const s = this.F / zc;
-    return [this.cx + xc * s, this.cy - yc * s, zc, s];
+    out[0] = this.cx + xc * s;
+    out[1] = this.cy - yc * s;
+    out[2] = zc;
+    out[3] = s;
+    if (camOut) { camOut[camOff] = xc; camOut[camOff + 1] = yc; camOut[camOff + 2] = zc; }
+    return true;
   },
-  pp(x: number, r: number, a: number): Projected | null { return this.project(x, r * Math.sin(a), -r * Math.cos(a)); },
+  project(x: number, y: number, z: number): number[] | null {
+    if (!this.projectInto(x, y, z, prOut)) return null;
+    return [prOut[0], prOut[1], prOut[2], prOut[3]];
+  },
+  pp(x: number, r: number, a: number): number[] | null { return this.project(x, r * Math.sin(a), -r * Math.cos(a)); },
 
   ray(sx: number, sy: number): Vec {
     const u = (sx - this.cx) / this.F, v = -(sy - this.cy) / this.F;
@@ -248,14 +292,17 @@ export const view = {
       a1 = a0 + (span / c.fxN) * 0.55;
       if (c.fx === 'stutter') r1 = r0 + th * (bar / c.fxN) * 0.6 + th * 0.4;
     }
-    const X = this.plateX(p);
-    const q0 = this.pp(X, r0, a0), q1 = this.pp(X, r1, a0);
-    const q2 = this.pp(X, r1, a1), q3 = this.pp(X, r0, a1);
-    if (!q0 || !q1 || !q2 || !q3) return null;
+    const X = this.chipX(p, c);
+    const s0 = Math.sin(a0), c0 = -Math.cos(a0), s1 = Math.sin(a1), c1 = -Math.cos(a1);
+    if (!this.projectInto(X, r0 * s0, r0 * c0, cg0, cgCam, 0)
+      || !this.projectInto(X, r1 * s0, r1 * c0, cg1, cgCam, 3)
+      || !this.projectInto(X, r1 * s1, r1 * c1, cg2, cgCam, 6)
+      || !this.projectInto(X, r0 * s1, r0 * c1, cg3, cgCam, 9)) return null;
     const lim = Math.max(this.w, this.h) * 3;
-    if (bar < 0 && (q0[2] < 0.08 || Math.abs(q0[0]) > lim || Math.abs(q0[1]) > lim || Math.abs(q2[0]) > lim || Math.abs(q2[1]) > lim)) return null;
-    chipGeometry.a = a; chipGeometry.hwA = hwA; chipGeometry.th = th;
-    chipGeometry.q0 = q0; chipGeometry.q1 = q1; chipGeometry.q2 = q2; chipGeometry.q3 = q3;
+    if (bar < 0 && (cg0[2] < 0.08 || Math.abs(cg0[0]) > lim || Math.abs(cg0[1]) > lim || Math.abs(cg2[0]) > lim || Math.abs(cg2[1]) > lim)) return null;
+    chipGeometry.a = a; chipGeometry.hwA = hwA; chipGeometry.th = th; chipGeometry.x = X;
+    chipGeometry.r0 = r0; chipGeometry.r1 = r1; chipGeometry.a0 = a0; chipGeometry.a1 = a1;
+    chipGeometry.q0 = cg0; chipGeometry.q1 = cg1; chipGeometry.q2 = cg2; chipGeometry.q3 = cg3;
     return chipGeometry;
   },
 
@@ -263,6 +310,41 @@ export const view = {
   pick(cssX: number, cssY: number, tv: number, playing: boolean): PickHit | null {
     const bounds = this.canvas!.getBoundingClientRect();
     const sx = (cssX - bounds.left) * this.w / bounds.width, sy = (cssY - bounds.top) * this.h / bounds.height;
+    if (this.extrude > 0) {
+      let bestChip: { hit: PickHit; depth: number } | null = null;
+      const near = this.near || 0.2;
+      for (const p of stack.plates) {
+        if (!flight.on && !this.project(this.plateX(p), 0, 0)) continue;
+        const phi = p.angleAt(tv, playing);
+        for (let i = p.chips.length - 1; i >= 0; i--) {
+          const c = p.chips[i], body = this.chipGeometry(p, c, phi);
+          if (!body) continue;
+          let matched: ChipGeometry | null = null;
+          if (c.fx === 'ratchet' || c.fx === 'stutter') {
+            for (let bar = 0; bar < c.fxN && !matched; bar++) {
+              const q = this.chipGeometry(p, c, phi, bar);
+              if (q && inChipQuad(q, sx, sy)) matched = q;
+            }
+          } else if (inChipQuad(body, sx, sy)) {
+            matched = body;
+          }
+          if (!matched) continue;
+          const depth = Math.min(matched.q0[2], matched.q1[2], matched.q2[2], matched.q3[2]);
+          if (depth < near) continue;
+          if (!bestChip || depth < bestChip.depth) {
+            bestChip = {
+              depth,
+              hit: {
+                plate: p, t: depth, r: c.radius,
+                track: Math.floor(c.key / p.steps), sector: c.key % p.steps,
+                chip: c, inAnnulus: true,
+              },
+            };
+          }
+        }
+      }
+      if (bestChip) return bestChip.hit;
+    }
     const d = this.ray(sx, sy);
     let best: PickHit | null = null;
     for (const p of stack.plates) {
@@ -335,6 +417,7 @@ export const view = {
     const buckets = [new Path2D(), new Path2D(), new Path2D(), new Path2D(), new Path2D()] as Buckets;
     buckets.outline = new Path2D();   // reverse-FX chips: hollow
     buckets.dots = new Path2D();      // throw-FX chips: trailing echo dot
+    buckets.prism = new Path2D();     // extruded 3D chip ribs & back faces
     const flashes: Flash[] = [];
     this.beat = engine.songBeat(tv);
     for (const p of plates) this.drawPlate(g, p, tv, playing, anySolo, buckets, flashes);
@@ -342,6 +425,11 @@ export const view = {
     // chips: batched by brightness
     const alphas = [0.22, 0.4, 0.58, 0.78, 0.97];
     buckets.forEach((path, i) => { g.fillStyle = `rgba(236,240,242,${alphas[i]})`; g.fill(path); });
+    if (this.extrude > 0) {
+      g.lineWidth = 0.85 * dpr;
+      g.strokeStyle = `rgba(225,232,238,${0.32 * Math.min(1, this.extrude * 1.4)})`;
+      g.stroke(buckets.prism);
+    }
     g.lineWidth = 1 * dpr;
     g.strokeStyle = 'rgba(240,244,246,0.85)';
     g.stroke(buckets.outline);
@@ -425,17 +513,42 @@ export const view = {
   // circle (or arc) on a plate plane as a projected polyline
   ring(path: Path2D, X: number, r: number, a0: number, a1: number, segs: number): void {
     let started = false;
+    const span = a1 - a0, lim = this.lim;
     for (let i = 0; i <= segs; i++) {
-      const a = a0 + (a1 - a0) * (i / segs);
-      const q = this.pp(X, r, a);
-      if (!q || Math.abs(q[0]) > this.lim || Math.abs(q[1]) > this.lim) { started = false; continue; }
-      if (!started) { path.moveTo(q[0], q[1]); started = true; } else path.lineTo(q[0], q[1]);
+      const a = a0 + span * (i / segs);
+      if (!this.projectInto(X, r * Math.sin(a), -r * Math.cos(a), prOut)
+        || Math.abs(prOut[0]) > lim || Math.abs(prOut[1]) > lim) {
+        started = false;
+        continue;
+      }
+      if (!started) { path.moveTo(prOut[0], prOut[1]); started = true; } else path.lineTo(prOut[0], prOut[1]);
     }
+  },
+
+  /** Append back face and 4 axial prism ribs using cached camera-space corners. */
+  addPrism(path: Path2D, hx: number, body: ChipGeometry): void {
+    const dxCam = -hx * this.right[0], dyCam = -hx * this.up[0], dzCam = -hx * this.fwd[0];
+    const near = Math.max(this.near || 0.2, 0.08), F = this.F, cx = this.cx, cy = this.cy, lim = this.lim;
+    const z0 = cgCam[2] + dzCam, z1 = cgCam[5] + dzCam, z2 = cgCam[8] + dzCam, z3 = cgCam[11] + dzCam;
+    if (z0 < near || z1 < near || z2 < near || z3 < near) return;
+    const s0 = F / z0, b0x = cx + (cgCam[0] + dxCam) * s0, b0y = cy - (cgCam[1] + dyCam) * s0;
+    const s1 = F / z1, b1x = cx + (cgCam[3] + dxCam) * s1, b1y = cy - (cgCam[4] + dyCam) * s1;
+    const s2 = F / z2, b2x = cx + (cgCam[6] + dxCam) * s2, b2y = cy - (cgCam[7] + dyCam) * s2;
+    const s3 = F / z3, b3x = cx + (cgCam[9] + dxCam) * s3, b3y = cy - (cgCam[10] + dyCam) * s3;
+    if (Math.abs(b0x) > lim || Math.abs(b0y) > lim || Math.abs(b1x) > lim || Math.abs(b1y) > lim
+      || Math.abs(b2x) > lim || Math.abs(b2y) > lim || Math.abs(b3x) > lim || Math.abs(b3y) > lim) return;
+    path.moveTo(b0x, b0y); path.lineTo(b1x, b1y); path.lineTo(b2x, b2y); path.lineTo(b3x, b3y); path.closePath();
+    path.moveTo(body.q0[0], body.q0[1]); path.lineTo(b0x, b0y);
+    path.moveTo(body.q1[0], body.q1[1]); path.lineTo(b1x, b1y);
+    path.moveTo(body.q2[0], body.q2[1]); path.lineTo(b2x, b2y);
+    path.moveTo(body.q3[0], body.q3[1]); path.lineTo(b3x, b3y);
   },
 
   drawPlate(g: CanvasRenderingContext2D, p: Plate, tv: number, playing: boolean, anySolo: boolean, buckets: Buckets, flashes: Flash[]): void {
     const dpr = this.dpr;
     const X = this.plateX(p);
+    const bh = this.beltHalf();
+    const shape = this.extrudeShape;
     const phi = p.angleAt(tv, playing);
     const center = this.project(X, 0, 0);
     const flyingNow = flight && flight.on;
@@ -448,6 +561,7 @@ export const view = {
     const dim = (audible ? 1 : 0.35) * (resting ? 0.4 : 1);
     const fireK = resting ? 0 : Math.exp(-Math.max(0, tv - p.lastFire) / 0.09);
     const segs = clamp(Math.round(p.rOut * s / 6), 48, 220);
+    const beltSegs = Math.min(segs, 96);
     const lw = clamp(s / 420, 0.6, 1.6) * dpr;
 
     // --- structure lines
@@ -455,8 +569,65 @@ export const view = {
     this.ring(rims, X, p.rIn, 0, TAU, segs);
     this.ring(rims, X, p.rOut, 0, TAU, segs);
     g.lineWidth = lw * (sel ? 1.4 : 1);
-    g.strokeStyle = `rgba(230,235,238,${(sel ? 0.85 : 0.5) * dim})`;
+    g.strokeStyle = `rgba(230,235,238,${(sel ? 0.85 : 0.5) * dim * (1 - 0.35 * this.extrude)})`;
     g.stroke(rims);
+
+    if (bh > 0) {
+      const beltPath = new Path2D();
+      if (shape === 'belt') {
+        this.ring(beltPath, X - bh, p.rIn, 0, TAU, beltSegs);
+        this.ring(beltPath, X - bh, p.rOut, 0, TAU, beltSegs);
+        this.ring(beltPath, X + bh, p.rIn, 0, TAU, beltSegs);
+        this.ring(beltPath, X + bh, p.rOut, 0, TAU, beltSegs);
+        for (let i = 0; i < 8; i++) {
+          const a = phi + (i / 8) * TAU;
+          const q0 = this.pp(X - bh, p.rOut, a), q1 = this.pp(X + bh, p.rOut, a);
+          if (q0 && q1) { beltPath.moveTo(q0[0], q0[1]); beltPath.lineTo(q1[0], q1[1]); }
+        }
+        g.lineWidth = lw * 0.85;
+        g.strokeStyle = `rgba(225,230,235,${0.28 * this.extrude * dim})`;
+      } else if (shape === 'helix') {
+        const hSegs = Math.max(48, Math.min(120, segs));
+        const lim = this.lim;
+        for (const r of [p.rIn, p.rOut]) {
+          let started = false;
+          for (let i = 0; i <= hSegs; i++) {
+            const u = i / hSegs;
+            const a = phi + u * TAU;
+            const xH = X + ((p.dir >= 0 ? u : 1 - u) * 2 - 1) * bh;
+            if (!this.projectInto(xH, r * Math.sin(a), -r * Math.cos(a), prOut)
+              || Math.abs(prOut[0]) > lim || Math.abs(prOut[1]) > lim) {
+              started = false;
+              continue;
+            }
+            if (!started) { beltPath.moveTo(prOut[0], prOut[1]); started = true; } else beltPath.lineTo(prOut[0], prOut[1]);
+          }
+        }
+        for (const u of [0, 1]) {
+          const xH = X + ((p.dir >= 0 ? u : 1 - u) * 2 - 1) * bh;
+          const q0 = this.pp(xH, p.rIn, phi), q1 = this.pp(xH, p.rOut, phi);
+          if (q0 && q1) { beltPath.moveTo(q0[0], q0[1]); beltPath.lineTo(q1[0], q1[1]); }
+        }
+        g.lineWidth = lw;
+        g.strokeStyle = `rgba(230,236,240,${0.42 * this.extrude * dim})`;
+      } else if (p.tracks > 1) {
+        for (let t = 0; t < p.tracks; t++) {
+          const xT = X + ((t / (p.tracks - 1)) * 2 - 1) * bh;
+          const rT = p.rIn + (t + 0.5) * p.trackW;
+          this.ring(beltPath, xT, rT, 0, TAU, beltSegs);
+        }
+        this.ring(beltPath, X - bh, p.rIn, 0, TAU, beltSegs);
+        this.ring(beltPath, X + bh, p.rOut, 0, TAU, beltSegs);
+        for (let i = 0; i < 6; i++) {
+          const a = phi + (i / 6) * TAU;
+          const q0 = this.pp(X - bh, p.rIn, a), q1 = this.pp(X + bh, p.rOut, a);
+          if (q0 && q1) { beltPath.moveTo(q0[0], q0[1]); beltPath.lineTo(q1[0], q1[1]); }
+        }
+        g.lineWidth = lw * 0.9;
+        g.strokeStyle = `rgba(225,232,238,${0.34 * this.extrude * dim})`;
+      }
+      g.stroke(beltPath);
+    }
     if (p.hold) {
       const hr = new Path2D();
       this.ring(hr, X, p.rIn - 0.022, 0, TAU, segs);
@@ -466,11 +637,13 @@ export const view = {
       g.stroke(hr);
     }
 
-    const guides = new Path2D();
-    for (let t = 1; t < p.tracks; t++) this.ring(guides, X, p.rIn + t * p.trackW, 0, TAU, segs);
-    g.lineWidth = lw * 0.8;
-    g.strokeStyle = `rgba(220,225,230,${0.1 * dim})`;
-    g.stroke(guides);
+    if (!(bh > 0 && shape === 'strata' && p.tracks > 1)) {
+      const guides = new Path2D();
+      for (let t = 1; t < p.tracks; t++) this.ring(guides, X, p.rIn + t * p.trackW, 0, TAU, segs);
+      g.lineWidth = lw * 0.8;
+      g.strokeStyle = `rgba(220,225,230,${0.1 * dim})`;
+      g.stroke(guides);
+    }
     if (p.style.rings) {
       // decorative concentric rings, absolute radii in world units
       const deco = new Path2D();
@@ -556,26 +729,31 @@ export const view = {
     if (p.style.dust && p.dust.length) {
       // empty cells drawn as faint bars: the dense "data" texture of the plate
       const dust = new Path2D();
-      const dth = th * 0.55;
+      const dth = th * 0.55, hdth = dth * 0.5, lim = this.lim;
       for (const c of p.dust) {
         if ((c.srcPick & 3) === 0) continue; // leave some cells truly empty
         const a = c.angle + phi;
+        const Xd = bh > 0 ? X + this.chipDepthNorm(p, c, shape) * bh : X;
         const hwA = Math.min(stepA * 0.3, 0.012 / c.radius + c.uDur * 0.02 / c.radius);
-        const q0 = this.pp(X, c.radius - dth / 2, a - hwA), q1 = this.pp(X, c.radius + dth / 2, a - hwA);
-        const q2 = this.pp(X, c.radius + dth / 2, a + hwA), q3 = this.pp(X, c.radius - dth / 2, a + hwA);
-        if (!q0 || !q1 || !q2 || !q3) continue;
-        if (q0[2] < 0.4 || Math.abs(q0[0]) > this.lim || Math.abs(q0[1]) > this.lim) continue;
-        dust.moveTo(q0[0], q0[1]); dust.lineTo(q1[0], q1[1]); dust.lineTo(q2[0], q2[1]); dust.lineTo(q3[0], q3[1]); dust.closePath();
+        const a0 = a - hwA, a1 = a + hwA;
+        const s0 = Math.sin(a0), c0 = -Math.cos(a0), s1 = Math.sin(a1), c1 = -Math.cos(a1);
+        const rIn = c.radius - hdth, rOut = c.radius + hdth;
+        if (!this.projectInto(Xd, rIn * s0, rIn * c0, du0) || du0[2] < 0.4 || Math.abs(du0[0]) > lim || Math.abs(du0[1]) > lim) continue;
+        if (!this.projectInto(Xd, rOut * s0, rOut * c0, du1)
+          || !this.projectInto(Xd, rOut * s1, rOut * c1, du2)
+          || !this.projectInto(Xd, rIn * s1, rIn * c1, du3)) continue;
+        dust.moveTo(du0[0], du0[1]); dust.lineTo(du1[0], du1[1]); dust.lineTo(du2[0], du2[1]); dust.lineTo(du3[0], du3[1]); dust.closePath();
       }
       g.fillStyle = `rgba(220,225,230,${0.2 * dim})`;
       g.fill(dust);
     }
 
     // --- chips: projected quads (tangential length ~ grain length)
+    const hxScale = this.extrude > 0 ? this.extrude * this.sep : 0;
     for (const c of p.chips) {
       const body = this.chipGeometry(p, c, phi);
       if (!body) continue;
-      const { a, hwA, th, q0, q1, q2, q3 } = body;
+      const { a, hwA, th, x: Xc, q0, q1, q2, q3 } = body;
       const k = playing && c.lastFire <= tv ? Math.exp(-(tv - c.lastFire) / 0.12) : 0;
       // asteroids right in front of the cockpit fade out unless they're sounding
       const nearK = this.near < 0.1 ? clamp((q0[2] - 0.08) / 0.7, 0, 1) : 1;
@@ -585,6 +763,7 @@ export const view = {
       const bi = clamp(Math.floor(b * 5), 0, 4);
       const path = buckets[bi];
       const fx = c.fx;
+      const hx = hxScale > 0 ? clamp(0.02 + p.durFor(c) * 0.09, 0.018, 0.085) * hxScale : 0;
       if (fx === 'ratchet' || fx === 'stutter') {
         // n thin bars across the step: the repeats
         for (let k = 0; k < c.fxN; k++) {
@@ -592,20 +771,23 @@ export const view = {
           if (!bar) continue;
           const { q0: e0, q1: e1, q2: e2, q3: e3 } = bar;
           path.moveTo(e0[0], e0[1]); path.lineTo(e1[0], e1[1]); path.lineTo(e2[0], e2[1]); path.lineTo(e3[0], e3[1]); path.closePath();
+          if (hx > 0) this.addPrism(buckets.prism, hx, bar);
         }
       } else if (fx === 'reverse') {
         const o = buckets.outline;
         o.moveTo(q0[0], q0[1]); o.lineTo(q1[0], q1[1]); o.lineTo(q2[0], q2[1]); o.lineTo(q3[0], q3[1]); o.closePath();
         if (k > 0.1) { path.moveTo(q0[0], q0[1]); path.lineTo(q1[0], q1[1]); path.lineTo(q2[0], q2[1]); path.lineTo(q3[0], q3[1]); path.closePath(); }
+        if (hx > 0) this.addPrism(buckets.prism, hx, body);
       } else {
         path.moveTo(q0[0], q0[1]); path.lineTo(q1[0], q1[1]); path.lineTo(q2[0], q2[1]); path.lineTo(q3[0], q3[1]); path.closePath();
+        if (hx > 0) this.addPrism(buckets.prism, hx, body);
         if (fx === 'throw') {
-          const dq = this.pp(X, c.radius, a - p.dir * (hwA * 2 + 0.03));
+          const dq = this.pp(Xc, c.radius, a - p.dir * (hwA * 2 + 0.03));
           if (dq) { const ds = Math.max(1.2 * dpr, th * dq[3] * 0.35); buckets.dots.rect(dq[0] - ds / 2, dq[1] - ds / 2, ds, ds); }
         }
       }
       if (k > 0.04 || hover) {
-        const m = this.pp(X, c.radius, a);
+        const m = this.pp(Xc, c.radius, a);
         if (m) flashes.push({ x: m[0], y: m[1], s: m[3], k: hover ? 0.6 : k });
       }
     }
@@ -618,7 +800,10 @@ export const view = {
       const a = (cc.sector * TAU) / p.steps + phi;
       const r = p.rIn + (cc.track + 0.5) * p.trackW;
       const hw = (TAU / p.steps) * 0.5, hr = p.trackW * 0.5;
-      const q0 = this.pp(X, r - hr, a - hw), q1 = this.pp(X, r + hr, a - hw), q2 = this.pp(X, r + hr, a + hw), q3 = this.pp(X, r - hr, a + hw);
+      const key = cc.track * p.steps + cc.sector;
+      const cellObj = p.chips.find((x) => x.key === key) ?? p.dust.find((x) => x.key === key);
+      const Xcc = cellObj ? this.chipX(p, cellObj) : X + this.chipXOffset(p, { sector: cc.sector, track: cc.track, uDepth: 0.5 });
+      const q0 = this.pp(Xcc, r - hr, a - hw), q1 = this.pp(Xcc, r + hr, a - hw), q2 = this.pp(Xcc, r + hr, a + hw), q3 = this.pp(Xcc, r - hr, a + hw);
       if (q0 && q1 && q2 && q3) {
         g.save();
         g.globalCompositeOperation = 'source-over';
@@ -647,7 +832,9 @@ export const view = {
   /** Where the ship reads this plate: a gate at (r_s, θ_s), brighter as you close in. */
   drawSensorGate(g: CanvasRenderingContext2D, p: Plate, X: number, tv: number, lw: number): void {
     const Fl = flight;
-    const P = Fl.polar(Fl.pos, X);
+    const bh = this.beltHalf();
+    const Xslice = bh > 0 ? clamp(Fl.pos[0], X - bh, X + bh) : X;
+    const P = Fl.polar(Fl.pos, Xslice);
     const R = Fl.R;
     const reach = R * 4;
     if (Math.abs(P.dx) > reach || P.r < Math.max(0.05, p.rIn - R) || P.r > p.rOut + R) return;
@@ -657,11 +844,16 @@ export const view = {
     const k = live ? Math.exp(-Math.max(0, tv - (p.lastSensor || -1e9)) / 0.1) : 0;
     const path = new Path2D();
     const r0 = Math.max(0.02, P.r - Math.max(band, 0.015)), r1 = P.r + Math.max(band, 0.015);
-    const q0 = this.pp(X, r0, P.th), q1 = this.pp(X, r1, P.th);
+    const q0 = this.pp(Xslice, r0, P.th), q1 = this.pp(Xslice, r1, P.th);
     if (q0 && q1) { path.moveTo(q0[0], q0[1]); path.lineTo(q1[0], q1[1]); }
     const span = Math.max(0.05, (band || R * 0.3) / Math.max(0.1, P.r));
-    this.ring(path, X, r0, P.th - span, P.th + span, 10);
-    this.ring(path, X, r1, P.th - span, P.th + span, 10);
+    this.ring(path, Xslice, r0, P.th - span, P.th + span, 10);
+    this.ring(path, Xslice, r1, P.th - span, P.th + span, 10);
+    if (live && bh > 0) {
+      const xa = Math.max(X - bh, Fl.pos[0] - R), xb = Math.min(X + bh, Fl.pos[0] + R);
+      const d0 = this.pp(xa, P.r, P.th), d1 = this.pp(xb, P.r, P.th);
+      if (d0 && d1) { path.moveTo(d0[0], d0[1]); path.lineTo(d1[0], d1[1]); }
+    }
     g.lineWidth = lw * (live ? 1.8 : 1);
     g.strokeStyle = `rgba(255,255,255,${(live ? 0.55 + 0.45 * k : 0.25) * prox})`;
     if (!live) g.setLineDash([3 * this.dpr, 4 * this.dpr]);
@@ -710,7 +902,8 @@ export const view = {
     }
     const mx = (this.w - ui.panelWidth() * dpr) - mw - 22 * dpr, my = Math.max(24 * dpr, this.h - mh - bottomClear * dpr);
     const xs = S.plates.map((p) => this.plateX(p));
-    const x0 = Math.min(...xs) - 1.2, x1 = Math.max(...xs) + 1, rMax = 2.1;
+    const bh = this.beltHalf();
+    const x0 = Math.min(...xs) - 1.2 - bh, x1 = Math.max(...xs) + 1 + bh, rMax = 2.1;
     const toX = (x: number) => mx + ((x - x0) / (x1 - x0)) * mw;
     const toY = (r: number) => my + mh - (r / rMax) * mh;
     g.fillStyle = 'rgba(5,6,7,0.55)';
@@ -720,11 +913,43 @@ export const view = {
     g.beginPath(); g.moveTo(mx, toY(0)); g.lineTo(mx + mw, toY(0)); g.stroke();
     const anySolo = S.anySolo();
     S.plates.forEach((p) => {
-      const X = toX(this.plateX(p));
+      const px = this.plateX(p);
+      const X = toX(px);
       const near = Fl.near && Fl.near.plate === p;
-      g.strokeStyle = `rgba(240,244,246,${near ? 0.95 : p.audible(anySolo) ? 0.5 : 0.2})`;
+      const alpha = near ? 0.95 : p.audible(anySolo) ? 0.5 : 0.2;
+      const yTop = toY(p.rOut), yBot = toY(p.rIn);
+      if (bh > 0 && !(this.extrudeShape === 'strata' && p.tracks <= 1)) {
+        const xL = toX(px - bh), xR = toX(px + bh);
+        g.fillStyle = `rgba(240,244,246,${alpha * 0.2})`;
+        g.strokeStyle = `rgba(240,244,246,${alpha * 0.7})`;
+        g.lineWidth = 1 * dpr;
+        if (this.extrudeShape === 'strata') {
+          const yMid = toY((p.rIn + p.rOut) * 0.5);
+          const halfH = Math.max(2 * dpr, (yBot - yTop) * 0.14);
+          g.beginPath();
+          g.moveTo(xL, Math.max(my, yBot - halfH));
+          g.lineTo(xR, Math.max(my, yTop - halfH));
+          g.lineTo(xR, Math.min(toY(0), yTop + halfH));
+          g.lineTo(xL, Math.min(toY(0), yBot + halfH));
+          g.closePath();
+          g.fill();
+          g.beginPath(); g.moveTo(xL, yBot); g.lineTo(xR, yTop); g.stroke();
+          g.strokeStyle = `rgba(240,244,246,${alpha * 0.35})`;
+          g.beginPath(); g.moveTo(X, yMid - 2 * dpr); g.lineTo(X, yMid + 2 * dpr); g.stroke();
+        } else {
+          g.fillRect(xL, yTop, xR - xL, yBot - yTop);
+          g.beginPath();
+          g.moveTo(xL, yTop); g.lineTo(xL, yBot);
+          g.moveTo(xR, yTop); g.lineTo(xR, yBot);
+          if (this.extrudeShape === 'helix') {
+            g.moveTo(xL, yBot); g.lineTo(xR, yTop);
+          }
+          g.stroke();
+        }
+      }
+      g.strokeStyle = `rgba(240,244,246,${bh > 0 ? alpha * 0.45 : alpha})`;
       g.lineWidth = (near ? 3 : 2) * dpr;
-      g.beginPath(); g.moveTo(X, toY(p.rIn)); g.lineTo(X, toY(p.rOut)); g.stroke();
+      g.beginPath(); g.moveTo(X, yBot); g.lineTo(X, yTop); g.stroke();
     });
     const P = Fl.polar(Fl.pos, 0);
     const sx = toX(Fl.pos[0]), sy = toY(Math.min(rMax, P.r));

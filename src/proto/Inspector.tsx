@@ -139,6 +139,18 @@ function MixTab() {
       <div className="sub-head">VIEW &amp; SPATIAL</div>
       <Slider id="sep" label="SPACING" min={0.3} max={2.4} step={0.01} reset={1.25} value={view.sepTarget}
         fmt={pct} onInput={(v) => set(() => { view.sepTarget = v; })} />
+      <Slider id="mix-extrude" label="EXTRUSION" min={0} max={1} step={0.01} reset={0} value={view.extrudeTarget}
+        fmt={(v) => (v === 0 ? 'FLAT' : pct(v))} onInput={(v) => app.setExtrude(v)} />
+      <Seg
+        id="extrude-shape-row"
+        value={view.extrudeShape}
+        onPick={(v) => app.setExtrudeShape(v)}
+        items={[
+          { label: 'BELT', value: 'belt', title: 'Organic 3D asteroid belt scatter' },
+          { label: 'HELIX', value: 'helix', title: 'Spiral corkscrew along sector order' },
+          { label: 'STRATA', value: 'strata', title: 'Telescoping track rings' },
+        ]}
+      />
       <div className="row">
         <button id="btn-mode" type="button" title="Toggle ORBIT / SPLIT (S)" onClick={() => app.toggleMode()}>{view.mode === 'ORBIT' ? 'SPLIT' : 'ORBIT'}</button>
         <Toggle id="btn-orbit" on={view.autoOrbit} title="Auto-orbit the camera (O)" onClick={() => app.toggleOrbit()}>AUTO-ORBIT</Toggle>

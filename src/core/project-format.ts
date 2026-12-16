@@ -130,6 +130,15 @@ const projectSchema = strictObject({
   view: strictObject({
     sepTarget: z.number().min(0.3).max(2.4), mode: z.enum(['ORBIT', 'SPLIT']), autoOrbit: z.boolean(),
     dragYaw: z.number(), dragPitch: z.number(), zoom: z.number().min(0.45).max(2.2),
+    extrudeTarget: unit.optional(),
+    extrudeShape: z.enum(['belt', 'helix', 'strata']).optional(),
+  }).superRefine((v, ctx) => {
+    if (Object.hasOwn(v, 'extrudeTarget') && v.extrudeTarget === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['extrudeTarget'], message: 'Omit optional field rather than setting it to undefined' });
+    }
+    if (Object.hasOwn(v, 'extrudeShape') && v.extrudeShape === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['extrudeShape'], message: 'Omit optional field rather than setting it to undefined' });
+    }
   }),
   plates: stackSchema,
   holds: boundedArray(z.boolean(), 7, 7),

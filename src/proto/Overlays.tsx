@@ -67,6 +67,12 @@ function CommandPalette() {
       { id: 'undo', label: 'Undo', hint: '⌘Z', run: () => app.undo() },
       { id: 'redo', label: 'Redo', hint: '⇧⌘Z', run: () => app.redo() },
       { id: 'fly', label: flight.on ? 'Land Flight' : 'Enter 3D Flight', hint: 'F', run: () => app.toggleFlight() },
+      { id: 'teleport', label: 'Teleport to Random Spot in Belt', hint: 'T', run: () => app.teleportFlight() },
+      { id: 'extrude-toggle', label: view.extrudeTarget > 0 ? 'Flatten 3D Belt Extrusion' : 'Enable 3D Belt Extrusion', hint: 'B', run: () => app.toggleExtrude() },
+      { id: 'extrude-cycle', label: 'Cycle 3D Belt Shape', hint: '⇧B', run: () => app.cycleExtrudeShape() },
+      { id: 'extrude-belt', label: 'Set 3D Belt Shape: BELT', run: () => app.setExtrudeShape('belt') },
+      { id: 'extrude-helix', label: 'Set 3D Belt Shape: HELIX', run: () => app.setExtrudeShape('helix') },
+      { id: 'extrude-strata', label: 'Set 3D Belt Shape: STRATA', run: () => app.setExtrudeShape('strata') },
       { id: 'inspector', label: app.panelHidden ? 'Open Inspector' : 'Close Inspector', hint: 'I / P', run: () => app.togglePanel() },
       { id: 'tool-orbit', label: 'Stage Tool: ORBIT (Drag Camera)', run: () => protoActions.setStageTool('orbit') },
       { id: 'tool-edit', label: 'Stage Tool: EDIT (Paint Chips)', run: () => protoActions.setStageTool('edit') },
@@ -275,6 +281,8 @@ function ShortcutsModal() {
               <li><kbd>Enter</kbd> / <kbd>⇧Enter</kbd> Toggle chip / Cycle FX</li>
               <li><kbd>[ ]</kbd> Orbit · <kbd>- =</kbd> Zoom · <kbd>0</kbd> Reset view</li>
               <li><kbd>F</kbd> Fly / Land · <kbd>C</kbd> Autopilot / Manual</li>
+              <li><kbd>T</kbd> Teleport to random belt spot</li>
+              <li><kbd>B</kbd> / <kbd>⇧B</kbd> 3D belt extrusion / shape</li>
               <li><kbd>W A S D Q E</kbd> Steer · <kbd>⇧</kbd> Boost · <kbd>X</kbd> Brake</li>
               <li><kbd>Esc</kbd> Close overlay or land flight</li>
             </ul>

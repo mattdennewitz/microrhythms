@@ -32,7 +32,7 @@ beforeEach((t) => {
     ctx: null, playing: false, pending: [], bpm: 112, masterLevel: 0.9, spaceLevel: 0.28,
     panModel: 'HRTF', earMode: 'camera', evolveAmount: 0, fxOn: true, fxWet: 0.5, rollSeed: 0xdeadbeef,
   });
-  Object.assign(view, { sep: 1.25, sepTarget: 1.25, mode: 'ORBIT', autoOrbit: true, dragYaw: 0, dragPitch: 0, zoom: 1 });
+  Object.assign(view, { sep: 1.25, sepTarget: 1.25, extrude: 0, extrudeTarget: 0, extrudeShape: 'belt', mode: 'ORBIT', autoOrbit: true, dragYaw: 0, dragPitch: 0, zoom: 1 });
   Object.assign(flight, { on: false, saved: null, R: 0.38, sensorGain: 1, headMix: 0.3, falloff: 0.32, thrust: 1, useChance: false });
   Object.assign(exporter, { phrases: 1, mode: 'tail' });
   sounds.list = []; sounds.nextId = 1; sounds.listeners.clear();
@@ -743,4 +743,41 @@ test('forged builtin metadata cannot replace a live builtin id during import', (
   assert.equal(allocations, 0);
   assert.equal(engine.playing, true);
   assert.deepEqual(project.serialize(), before);
+});
+
+test('v1 JSON roundtrip preserves extrusion settings, legacy v1 omits them cleanly, and invalid extrusion values are rejected', () => {
+  view.extrudeTarget = 0.72;
+  view.extrude = 0.72;
+  view.extrudeShape = 'helix';
+  const saved = JSON.parse(JSON.stringify(project.serialize()));
+  assert.equal(saved.view.extrudeTarget, 0.72);
+  assert.equal(saved.view.extrudeShape, 'helix');
+  assert.doesNotThrow(() => validateProject(saved));
+
+  view.extrudeTarget = 0; view.extrude = 0; view.extrudeShape = 'belt';
+  project.apply(saved);
+  assert.equal(view.extrudeTarget, 0.72);
+  assert.equal(view.extrude, 0.72);
+  assert.equal(view.extrudeShape, 'helix');
+
+  const legacy = structuredClone(saved);
+  delete legacy.view.extrudeTarget;
+  delete legacy.view.extrudeShape;
+  assert.doesNotThrow(() => validateProject(legacy));
+  project.apply(legacy);
+  assert.equal(view.extrudeTarget, 0);
+  assert.equal(view.extrude, 0);
+  assert.equal(view.extrudeShape, 'belt');
+
+  for (const corrupt of [
+    (p) => { p.view.extrudeTarget = -0.1; },
+    (p) => { p.view.extrudeTarget = 1.1; },
+    (p) => { p.view.extrudeShape = 'cone'; },
+    (p) => { p.view.extrudeTarget = undefined; },
+    (p) => { p.view.extrudeShape = undefined; },
+  ]) {
+    const bad = structuredClone(saved);
+    corrupt(bad);
+    assert.throws(() => validateProject(bad), /invalid project/);
+  }
 });

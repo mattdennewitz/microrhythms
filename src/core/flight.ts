@@ -28,7 +28,7 @@ export interface Blend { from: number[]; t0: number; dur: number }
 /** One entry of the flight history since PLAY. */
 export interface HistSeg { t0: number; listenerT0: number; active: boolean; mode: FlightMode; ap: ApAnchor; blend: Blend | null; pose: Pose }
 /** The actual listener pose, in either flight mode or while landed. */
-export interface TrackSample extends Pose { t: number }
+export interface TrackSample extends Pose { t: number; cut?: boolean }
 /** A point of the ship path the scheduler used (also the engine's window cursor). */
 export interface Knot { t: number; pos: number[]; interval?: number }
 export type SensorCursor = Knot;
@@ -46,7 +46,11 @@ export interface FlightState {
 /** HUD info for the nearest plate in range. */
 export interface NearInfo {
   plate: Plate; dx: number; r: number; th: number; flamMs: number; stepMs: number;
-  inside: boolean; steps: number;
+  inside: boolean; steps: number; inSlice: number; totalChips: number;
+}
+/** Destination returned by teleport(). */
+export interface TeleportResult {
+  plate: Plate; dx: number; r: number; th: number;
 }
 /** Flight parameters the engine schedules with: the live ship or an export's frozen copy. */
 export interface FlightCtx {
@@ -71,6 +75,8 @@ export interface ExportFlightCtx extends FlightCtx {
   poseAt: (tOff: number, before?: boolean) => Pose;
   /** Click-time plate geometry, shared by sensors, source panners and proximity. */
   plateX: (p: Plate) => number;
+  beltHalf: number;
+  chipX: (p: Plate, c: Chip) => number;
   where: string;
   liveT?: (tOff: number) => number;
 }
@@ -89,6 +95,8 @@ export interface FlightEngine {
   plates?: () => Plate[];
   restAt?: (p: Plate, B: number) => boolean;
   plateX?: (p: Plate) => number;
+  beltHalf?: () => number;
+  chipX?: (p: Plate, c: Chip) => number;
   fire(p: Plate, c: Chip, t: number, headAngle: number, B: number, gainMul?: number,
     extra?: { sensor: boolean; dist: number } | null): void;
 }
@@ -229,12 +237,12 @@ export const flight = {
     seg.mode = mode;
     this.hist.push(seg);
   },
-  recordSample(t: number, pose?: Pose): void {
+  recordSample(t: number, pose?: Pose, cut = false): void {
     if (engine.beatAt(t) > REPLAY_BEATS) return;
     const tr = this.track;
     if (tr.length && t < tr[tr.length - 1].t) return;
-    const sample = { t, ...copyPose(pose ?? (this.on ? this.pose() : engine.listenerPose(view.orbitPose))) };
-    if (tr.length && t === tr[tr.length - 1].t) tr[tr.length - 1] = sample;
+    const sample: TrackSample = { t, ...(cut ? { cut: true } : {}), ...copyPose(pose ?? (this.on ? this.pose() : engine.listenerPose(view.orbitPose))) };
+    if (tr.length && t === tr[tr.length - 1].t && !cut) tr[tr.length - 1] = sample;
     else tr.push(sample);
   },
   /** Live: decide the ship's path over a scheduling window (linear between its ends,
@@ -345,6 +353,53 @@ export const flight = {
     if (this.on) this.saved = this.flightState(); // land: remember where we were
     this.on = false; this.keys.clear(); this.cursor = null;
     if (engine.playing) this.histPush(this.autopilot ? 'auto' : 'manual');
+  },
+
+  /** Teleport to a random place inside an audible belt, hovering in manual mode. */
+  teleport(): TeleportResult {
+    const plates = stack.plates;
+    const anySolo = stack.anySolo();
+    const audible = plates.filter((p) => p.audible(anySolo));
+    const withChips = audible.filter((p) => p.chips.length > 0);
+    const pool = withChips.length ? withChips : audible.length ? audible : plates;
+    const p = pool[Math.floor(Math.random() * pool.length)];
+    const c = p.chips.length ? p.chips[Math.floor(Math.random() * p.chips.length)] : null;
+    const X = view.plateX(p);
+    const bh = view.beltHalf();
+    const Xc = c ? view.chipX(p, c) : X;
+    const jx = (Math.random() * 2 - 1) * Math.min(this.R * 0.4, Math.max(0.03, bh * 0.45));
+    const x = bh > 0 ? clamp(Xc + jx, X - bh, X + bh) : X + (Math.random() * 2 - 1) * this.R * 0.25;
+    const baseR = c ? c.radius : (p.rIn + p.rOut) * 0.5;
+    const jr = (Math.random() * 2 - 1) * Math.min(this.R * 0.3, (p.rOut - p.rIn) * 0.35);
+    const r = clamp(baseR + jr, Math.max(0.12, p.rIn), p.rOut);
+    const th = Math.random() * TAU;
+    const pos = [x, r * Math.sin(th), -r * Math.cos(th)];
+    const xs = plates.map((pl) => view.plateX(pl));
+    const midX = (Math.min(...xs) + Math.max(...xs)) * 0.5;
+    const dir = p.dir >= 0 ? 1 : -1;
+    const tx = midX - x >= 0 ? 0.25 : -0.25;
+    const fwd = norm([tx, Math.cos(th) * -dir, Math.sin(th) * -dir]);
+    const t = this.clock();
+    this.on = true;
+    this.autopilot = false;
+    this.pos = pos;
+    this.vel = [0, 0, 0];
+    this.yaw = Math.atan2(fwd[2], fwd[0]);
+    this.pitch = clamp(Math.asin(clamp(fwd[1], -1, 1)), -1.45, 1.45);
+    this.lookYaw = 0;
+    this.lookPitch = 0;
+    this.fwdSmooth = fwd.slice();
+    this.blend = null;
+    this.prevAp = null;
+    this.keys.clear();
+    this.cursor = null;
+    this.tNow = t;
+    if (engine.playing) {
+      this.histPush('manual');
+      this.recordSample(t, undefined, true);
+    }
+    this.updateNear();
+    return { plate: p, dx: x - X, r, th };
   },
 
   /** Take the stick: keep the current pose and velocity. */
@@ -493,8 +548,11 @@ export const flight = {
   exportCtx(mode: 'loop' | 'tail' = 'tail'): ExportFlightCtx | null {
     const E = engine;
     const xs = stack.plates.map((p) => view.plateX(p));
+    const bh = view.beltHalf();
+    const shape = view.extrudeShape;
+    const chipX = (p: Plate, c: Chip) => xs[p.index] + (bh > 0 ? view.chipDepthNorm(p, c, shape) * bh : 0);
     const base = { headMix: this.headMix, falloff: this.falloff, R: this.R, sensorGain: this.sensorGain,
-      useChance: this.useChance, plateX: (p: Plate) => xs[p.index] };
+      useChance: this.useChance, plateX: (p: Plate) => xs[p.index], beltHalf: bh, chipX };
     if (!this.on && !(mode === 'tail' && E.playing && this.hist.some((s) => s.active))) return null;
     if (mode === 'loop') {
       const current = this.pose();
@@ -521,7 +579,7 @@ export const flight = {
       const hist = this.hist.map((s) => ({ ...s, ap: { ...s.ap },
         blend: s.blend ? { ...s.blend, from: s.blend.from.slice() } : null, pose: copyPose(s.pose) }));
       if (!hist.length) hist.push(this.historyEntry(E.timeAtBeat(0)));
-      const track = this.track.map((s) => ({ t: s.t, ...copyPose(s) }));
+      const track = this.track.map((s) => ({ t: s.t, ...(s.cut ? { cut: true } : {}), ...copyPose(s) }));
       const knots = this.knots.map((k) => ({ ...k, pos: k.pos.slice() }));
       const t0 = E.timeAtBeat(0), capturedAt = E.ctx!.currentTime;
       const pos = this.pos.slice(), vel = this.vel.slice(), now = this.tNow;
@@ -563,7 +621,7 @@ export const flight = {
         while (lo < hi) { const mid = (lo + hi) >> 1; if (track[mid].t < t || (!before && track[mid].t === t)) lo = mid + 1; else hi = mid; }
         const left = track[lo - 1], right = track[lo];
         if (!left) return copyPose(track[0] ?? hist[0].pose);
-        if (!right) return copyPose(left);
+        if (!right || right.cut) return copyPose(left);
         const f = (t - left.t) / (right.t - left.t);
         return { pos: lerp3(left.pos, right.pos, f), fwd: left.fwd.slice(), up: left.up.slice() };
       };
@@ -656,28 +714,45 @@ export const flight = {
   /** Is the ship near enough to a plate to sense it (with margin)? */
   inRange(p: Plate, P: Polar, margin = 1): boolean {
     const R = this.R * margin;
-    return Math.abs(P.dx) <= R && P.r >= Math.max(0.05, p.rIn - R) && P.r <= p.rOut + R;
+    return Math.abs(P.dx) <= R + view.beltHalf() && P.r >= Math.max(0.05, p.rIn - R) && P.r <= p.rOut + R;
   },
 
   /** Nearest plate + flam readout for the HUD. */
   updateNear(): void {
-    let best: { p: Plate; P: Polar } | null = null;
+    let best: { p: Plate; dx: number; beltDist: number } | null = null;
     const E = engine;
+    const bh = view.beltHalf();
+    const px = this.pos[0], py = this.pos[1], pz = this.pos[2];
+    const r = Math.hypot(py, pz), th = Math.atan2(py, -pz);
+    const rMargin = this.R * 2, dxLim = 1.2 + bh;
     for (const p of stack.plates) {
-      const P = this.polar(this.pos, view.plateX(p));
-      if (P.r < p.rIn - this.R * 2 || P.r > p.rOut + this.R * 2 || Math.abs(P.dx) > 1.2) continue;
-      if (!best || Math.abs(P.dx) < Math.abs(best.P.dx)) best = { p, P };
+      if (r < p.rIn - rMargin || r > p.rOut + rMargin) continue;
+      const dx = px - view.plateX(p);
+      const adx = Math.abs(dx);
+      if (adx > dxLim) continue;
+      const beltDist = Math.max(0, adx - bh);
+      if (!best || beltDist < best.beltDist || (beltDist === best.beltDist && adx < Math.abs(best.dx))) {
+        best = { p, dx, beltDist };
+      }
     }
     if (!best) { this.near = null; return; }
-    const { p, P } = best;
+    const { p, dx } = best;
+    const P: Polar = { dx, r, th };
     let dth = Infinity;
-    for (const h of p.headAngles()) { const d = wrapPi(P.th - h); if (Math.abs(d) < Math.abs(dth)) dth = d; }
+    for (const h of p.headAngles()) { const d = wrapPi(th - h); if (Math.abs(d) < Math.abs(dth)) dth = d; }
     const bps = E.bpm / 60;
     const w = p.omega(); // rad per beat
     const flam = (dth / w) / bps;           // ship hit lands this long after the head hit
     const step = p.stepBeats / bps;
-    this.near = { plate: p, dx: P.dx, r: P.r, th: P.th, flamMs: flam * 1000, stepMs: step * 1000,
-      inside: this.inRange(p, P), steps: flam / step };
+    let inSlice = 0;
+    const R2 = this.R * this.R;
+    for (const c of p.chips) {
+      const cdx = px - view.chipX(p, c);
+      const cdr = c.radius - r;
+      if (cdx * cdx + cdr * cdr < R2) inSlice++;
+    }
+    this.near = { plate: p, dx, r, th, flamMs: flam * 1000, stepMs: step * 1000,
+      inside: this.inRange(p, P), steps: flam / step, inSlice, totalChips: p.chips.length };
   },
 
   // ------------------------------------------------------------ scheduling
@@ -689,12 +764,13 @@ export const flight = {
   },
   /** Crossings of plate p's chips past the ship over [sa, sb) under one motion segment. */
   scanPlate(p: Plate, seg: MotionSeg, sa: number, sb: number, posA: number[], posB: number[], R: number, hits: SensorHit[],
-    geometry?: Pick<FlightEngine, 'plateX' | 'restAt'>): void {
+    geometry?: Pick<FlightEngine, 'plateX' | 'beltHalf' | 'chipX' | 'restAt'>): void {
     if (sb <= sa) return;
     const X = geometry?.plateX ? geometry.plateX(p) : view.plateX(p);
+    const bh = geometry?.beltHalf ? geometry.beltHalf() : view.beltHalf();
     const A = this.polar(posA, X), B = this.polar(posB, X);
     const minDx = A.dx * B.dx <= 0 ? 0 : Math.min(Math.abs(A.dx), Math.abs(B.dx));
-    if (minDx > R) return;
+    if (minDx > R + bh) return;
     const dy = posB[1] - posA[1], dz = posB[2] - posA[2];
     const d2 = dy * dy + dz * dz;
     const s = d2 === 0 ? 0 : clamp(-(posA[1] * dy + posA[2] * dz) / d2, 0, 1);
@@ -706,8 +782,15 @@ export const flight = {
     const psiB = seg.phi0 + seg.w * (sb - seg.b0) - thB;
     if (psiA === psiB) return;
     const lo = Math.min(psiA, psiB) - 1e-6, hi = Math.max(psiA, psiB) + 1e-6;
+    const dpx = posB[0] - posA[0], R2 = R * R;
     for (const c of p.chips) {
       if (c.radius < rMin - R || c.radius > rMax + R) continue;
+      const Xc = bh > 0 ? (geometry?.chipX ? geometry.chipX(p, c) : X + view.chipXOffset(p, c)) : X;
+      if (bh > 0) {
+        const dxA = posA[0] - Xc, dxB = posB[0] - Xc;
+        const cMinDx = dxA * dxB <= 0 ? 0 : Math.min(Math.abs(dxA), Math.abs(dxB));
+        if (cMinDx > R) continue;
+      }
       const target = -c.angle;
       let v = target + TAU * Math.ceil((lo - target) / TAU);
       while (v < hi) {
@@ -715,10 +798,15 @@ export const flight = {
         const Bh = Math.round((sa + f * (sb - sa)) * 1e9) / 1e9;
         if (Bh >= sa && Bh < sb) {
           const fs = (Bh - sa) / (sb - sa);
-          const P = this.polar(lerp3(posA, posB, fs), X);
-          const d = Math.hypot(P.dx, c.radius - P.r);
-          const rest = geometry?.restAt ? geometry.restAt(p, Bh) : stack.restAt(p, Bh);
-          if (d < R && !rest) hits.push({ B: Bh, c, th: A.th + fs * (thB - A.th), d });
+          const sx = posA[0] + dpx * fs;
+          const sy = posA[1] + dy * fs;
+          const sz = posA[2] + dz * fs;
+          const dx = sx - Xc, dr = c.radius - Math.hypot(sy, sz);
+          const d2Hit = dx * dx + dr * dr;
+          if (d2Hit < R2) {
+            const rest = geometry?.restAt ? geometry.restAt(p, Bh) : stack.restAt(p, Bh);
+            if (!rest) hits.push({ B: Bh, c, th: A.th + fs * (thB - A.th), d: Math.sqrt(d2Hit) });
+          }
         }
         v += TAU;
       }

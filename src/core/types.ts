@@ -20,6 +20,7 @@ export interface Sound {
 export type FxType = 'ratchet' | 'stutter' | 'reverse' | 'throw';
 export type CutMode = 'overlap' | 'divide' | 'transient';
 export type PlateCut = CutMode | 'random';
+export type ExtrudeShape = 'belt' | 'helix' | 'strata';
 
 /** One cell of a plate. Held in `plate.chips` when active, `plate.dust` otherwise. */
 export interface Chip {
@@ -42,6 +43,7 @@ export interface Chip {
   uFx: number;
   uFxType: number;
   uFxN: number;
+  uDepth: number;
   fx: FxType | null;
   fxN: number;
   angle: number;

@@ -4,7 +4,7 @@ import { engine, type ClockSeg, type MixSnapshot, type ThrowSeg } from './engine
 import type { LoopPlan } from './loop-score';
 import { flight, type ExportFlightCtx } from './flight';
 import { view } from './view';
-import type { MotionSeg, Pose } from './types';
+import type { ExtrudeShape, MotionSeg, Pose } from './types';
 
 export type ExportMode = 'tail' | 'loop';
 /** (stem index, stem count, stem name, fraction of this stem rendered) */
@@ -22,6 +22,7 @@ export interface ExportPlan {
   panModel: PanningModelType;
   fxOn: boolean;
   plateXs: number[];
+  extrude: { beltHalf: number; shape: ExtrudeShape };
   motions: Map<Plate, MotionSeg[]> | null;
   flight: ExportFlightCtx | null;
   clock: ClockSeg[];
@@ -163,8 +164,9 @@ export const exporter = {
     }
     const listenerPose = fl ? null : E.listenerPose(view);
     const plateXs = S.plates.map((p) => (fl ? fl.plateX(p) : view.plateX(p)));
+    const extrude = { beltHalf: fl ? fl.beltHalf : view.beltHalf(), shape: view.extrudeShape };
     const plan: ExportPlan = { bpm, bars, beats, mode, startBeat, seed: E.rollSeed, panModel: E.panModel, fxOn: E.fxOn,
-      plateXs, motions, flight: fl, clock, throwClock,
+      plateXs, extrude, motions, flight: fl, clock, throwClock,
       listenerPose: listenerPose && { pos: listenerPose.pos.slice(), fwd: listenerPose.fwd.slice(), up: listenerPose.up.slice() },
       loopPlan: null, mix: { master: E.masterLevel, space: E.spaceLevel, fxWet: E.fxWet, levels: S.plates.map((p) => p.level) } };
     if (mode === 'loop') plan.loopPlan = E.captureLoop(plan);
