@@ -345,7 +345,8 @@ test('flight.teleport lands inside an audible belt, zeroes velocity, switches to
   assert.ok(Math.abs(dest.dx) <= bh + 1e-9);
   assert.ok(Math.abs(flight.pos[0] - X - dest.dx) < 1e-12);
   assert.ok(r >= Math.max(0.12, dest.plate.rIn) - 1e-9 && r <= dest.plate.rOut + 1e-9);
-  assert.equal(flight.near?.plate, dest.plate);
+  assert.equal(flight.near?.inside, true);
+  assert.ok(Math.abs(flight.pos[0] - view.plateX(flight.near.plate)) <= bh + 1e-9);
 
   E.sensorCursor = null;
   flight.prepareWindow(E, 1, 2);

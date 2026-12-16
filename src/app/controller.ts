@@ -351,8 +351,12 @@ export const app = {
           this.toast(`${snd.name} (${snd.buffer.duration.toFixed(1)}s · ${snd.onsets.length} onsets) → all plates${snd.truncated ? ' · first 90 s used' : ''}`);
         } catch (err) {
           if (generation !== sounds.generation) break;
-          const silent = /silent/.test((err as Error | null)?.message || '');
-          this.toast(silent ? `${f.name} is silent or too short — not added` : `could not decode ${f.name}`);
+          const msg = (err as Error | null)?.message || '';
+          const silent = /silent/.test(msg);
+          const limit = /limit|at most \d+ user sounds|supported sample rate/.test(msg);
+          this.toast(silent ? `${f.name} is silent or too short — not added`
+            : limit ? `could not add ${f.name}: ${msg}`
+              : `could not decode ${f.name}`);
           console.warn('add sound failed', f.name, err);
         }
       }

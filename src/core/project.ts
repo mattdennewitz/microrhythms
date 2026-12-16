@@ -15,6 +15,7 @@ import { history } from './history';
 import { ui } from './bridge';
 import type { ExtrudeShape, FxType, Sound } from './types';
 import { PROJECT_FORMAT, PROJECT_VERSION, validateProject } from './project-format';
+import { MAX_PROJECT_BYTES } from './project-limits';
 
 export { validateProject } from './project-format';
 
@@ -135,7 +136,7 @@ export const project = {
   },
 
   async open(file: File): Promise<ProjectFile> {
-    if (file.size > 24 * 1024 * 1024) throw new Error('project file exceeds the 24 MiB safety limit');
+    if (file.size > MAX_PROJECT_BYTES) throw new Error('project file exceeds the 96 MiB safety limit');
     const text = await file.text();
     let obj: unknown;
     try { obj = JSON.parse(text); } catch { throw new Error('not a JSON file'); }

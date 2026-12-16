@@ -2,8 +2,9 @@
 import { z } from 'zod';
 
 export const MAX_USER_SOUNDS = 64;
-export const MAX_USER_SAMPLES = 8_640_000;
+export const MAX_USER_SAMPLES = 34_560_000;
 export const MAX_SOUND_SECONDS = 90;
+export const MAX_PROJECT_BYTES = 96 * 1024 * 1024;
 export const MAX_SOUND_NAME = 128;
 export const MIN_SAMPLE_RATE = 3000;
 export const MAX_SAMPLE_RATE = 768000;

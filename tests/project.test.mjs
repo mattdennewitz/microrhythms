@@ -10,7 +10,7 @@ import { sounds } from '../src/core/sounds.ts';
 import { history } from '../src/core/history.ts';
 import { registerUi, ui } from '../src/core/bridge.ts';
 import { mulberry32 } from '../src/core/util.ts';
-import { MAX_USER_SOUNDS, MAX_USER_SAMPLES, MAX_SOUND_ID } from '../src/core/project-limits.ts';
+import { MAX_USER_SOUNDS, MAX_USER_SAMPLES, MAX_SOUND_SECONDS, MAX_SOUND_ID } from '../src/core/project-limits.ts';
 import { installAudioBuffer, recordingBuffer, TestAudioBuffer } from './audio-buffer.mjs';
 
 const defaultUi = ui;
@@ -652,11 +652,13 @@ test('sound count and aggregate decoded frame budgets reject before native alloc
   assert.doesNotThrow(() => validateProject(capped));
   capped.sounds.user.push(userSound(67, 'OVER LIMIT'));
   assert.throws(() => project.apply(capped), /invalid project: sounds.user/);
-  const fullPcm = Buffer.alloc(MAX_USER_SAMPLES).toString('base64'); // 90 seconds, mono PCM16 at 48 kHz.
+  const maxPerSound = MAX_SOUND_SECONDS * 48000;
+  const count = MAX_USER_SAMPLES / maxPerSound;
+  const fullPcm = Buffer.alloc(maxPerSound * 2).toString('base64'); // 90 seconds, mono PCM16 at 48 kHz.
   const full = project.serialize();
-  full.sounds.user = [userSound(3, 'FIRST', fullPcm), userSound(4, 'SECOND', fullPcm)];
-  assert.doesNotThrow(() => validateProject(full)); // Exactly 8,640,000 mono frames.
-  full.sounds.user.push(userSound(5, 'ONE FRAME TOO MANY'));
+  full.sounds.user = Array.from({ length: count }, (_, i) => userSound(i + 3, `SOUND ${i + 1}`, fullPcm));
+  assert.doesNotThrow(() => validateProject(full)); // Exactly MAX_USER_SAMPLES mono frames.
+  full.sounds.user.push(userSound(count + 3, 'ONE FRAME TOO MANY'));
   assert.throws(() => project.apply(full));
   assert.equal(allocations, 0);
 });
@@ -670,9 +672,10 @@ test('native count and frame budgets fail before conditioning or sample analysis
   assert.deepEqual(sounds.list, before);
   assert.equal(sounds.nextId, nextId);
   sounds.list = sounds.list.filter((s) => s.builtin);
-  const full = buffer(new Float32Array(MAX_USER_SAMPLES / 2));
-  sounds.add('FIRST', full, false, false);
-  sounds.add('SECOND', full, false, false);
+  const maxPerSound = MAX_SOUND_SECONDS * 48000;
+  const count = MAX_USER_SAMPLES / maxPerSound;
+  const full = buffer(new Float32Array(maxPerSound));
+  for (let i = 0; i < count; i++) sounds.add(`PART ${i + 1}`, full, false, false);
   const filled = sounds.list.slice(), filledId = sounds.nextId;
   assert.throws(() => sounds.add('EXCESS', unreadable), /sample-frame limit/);
   assert.throws(() => sounds.addUser('EXCESS', unreadable), /sample-frame limit/);

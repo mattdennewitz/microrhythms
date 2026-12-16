@@ -104,3 +104,45 @@ test('DC removal preserves mono trim, normalization and silence boundaries', t =
     length: 32, channels: [i => i % 2 ? 0.2 : -0.2],
   })), /silent or too short/);
 });
+
+function makeId3Tag(version, flags, payloadBytes) {
+  const tag = new Uint8Array(10 + payloadBytes + (version === 4 && (flags & 0x10) ? 10 : 0));
+  tag[0] = 0x49; tag[1] = 0x44; tag[2] = 0x33; // ID3
+  tag[3] = version; tag[4] = 0; tag[5] = flags;
+  tag[6] = (payloadBytes >> 21) & 0x7f;
+  tag[7] = (payloadBytes >> 14) & 0x7f;
+  tag[8] = (payloadBytes >> 7) & 0x7f;
+  tag[9] = payloadBytes & 0x7f;
+  return tag;
+}
+
+test('stripId3v2 strips single, v2.4-footer, and stacked ID3v2 tags while ignoring non-ID3 or invalid headers', () => {
+  const audio = new Uint8Array([0xff, 0xfb, 0x90, 0x00, 0x11, 0x22, 0x33, 0x44]);
+
+  // Single ID3v2.3 tag (e.g., large APIC album art)
+  const v3 = makeId3Tag(3, 0, 512);
+  const withV3 = new Uint8Array(v3.length + audio.length);
+  withV3.set(v3, 0);
+  withV3.set(audio, v3.length);
+  assert.deepEqual(new Uint8Array(sounds.stripId3v2(withV3.buffer)), audio);
+
+  // Stacked ID3v2.4 (with footer flag) + ID3v2.3
+  const v4 = makeId3Tag(4, 0x10, 64);
+  const stacked = new Uint8Array(v4.length + v3.length + audio.length);
+  stacked.set(v4, 0);
+  stacked.set(v3, v4.length);
+  stacked.set(audio, v4.length + v3.length);
+  assert.deepEqual(new Uint8Array(sounds.stripId3v2(stacked.buffer)), audio);
+
+  // Non-ID3 returns exact input buffer reference
+  assert.equal(sounds.stripId3v2(audio.buffer), audio.buffer);
+
+  // Invalid synchsafe MSB bit leaves buffer untouched
+  const badSync = withV3.slice();
+  badSync[9] |= 0x80;
+  assert.equal(sounds.stripId3v2(badSync.buffer), badSync.buffer);
+
+  // Truncated tag leaving fewer than 4 bytes leaves buffer untouched
+  const truncated = makeId3Tag(3, 0, 64).subarray(0, 20);
+  assert.equal(sounds.stripId3v2(truncated.buffer), truncated.buffer);
+});

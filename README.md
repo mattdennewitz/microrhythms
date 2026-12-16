@@ -183,9 +183,9 @@ Custom sound IDs are preserved so random cut modes and exported fragments do not
 on reopen.
 
 Project imports and native sound additions are limited to 64 user sounds and
-8,640,000 total mono sample frames (180 seconds at 48 kHz), at most 90 seconds per
+34,560,000 total mono sample frames (12 minutes at 48 kHz), at most 90 seconds per
 sound. Names are bounded to 128 characters without invisible control characters.
-JSON project files have a 24 MiB input limit.
+JSON project files have a 96 MiB input limit.
 
 Project files are validated with [Zod 4](https://zod.dev/): strict object,
 array, tuple, literal, enum, numeric and base64 schemas, without coercion or defaults.

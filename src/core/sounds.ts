@@ -247,6 +247,30 @@ function detectOnsets(buffer: AudioBuffer): number[] {
   return [0].concat(keep.map((c) => c.t));
 }
 
+function decodeBuffer(ctx: AudioContext, arr: ArrayBuffer): Promise<AudioBuffer> {
+  return new Promise<AudioBuffer>((res, rej) => {
+    const p = ctx.decodeAudioData(arr, res, rej);
+    if (p && p.then) p.then(res, rej);
+  });
+}
+
+/** Strip leading ID3v2 metadata/album-art tags so large APIC headers never trip native MP3 decoders. */
+function stripId3v2(buf: ArrayBuffer): ArrayBuffer {
+  const b = new Uint8Array(buf);
+  let off = 0;
+  while (off + 10 <= b.length && b[off] === 0x49 && b[off + 1] === 0x44 && b[off + 2] === 0x33) {
+    const ver = b[off + 3];
+    const s0 = b[off + 6], s1 = b[off + 7], s2 = b[off + 8], s3 = b[off + 9];
+    if (ver > 4 || ((s0 | s1 | s2 | s3) & 0x80)) break;
+    const tagSize = (s0 << 21) | (s1 << 14) | (s2 << 7) | s3;
+    const footer = ver === 4 && (b[off + 5] & 0x10) ? 10 : 0;
+    const next = off + 10 + tagSize + footer;
+    if (next <= off + 10 || next >= b.length - 4) break;
+    off = next;
+  }
+  return off > 0 ? buf.slice(off) : buf;
+}
+
 /** Mono-ise, trim silence, cap length, normalise. */
 function condition(buffer: AudioBuffer): AudioBuffer {
   const ch = buffer.numberOfChannels;
@@ -365,12 +389,16 @@ export const sounds = {
     if (generation !== this.generation) return null;
     try {
       const ctx = engine.ensureCtx();
-      const arr = await file.arrayBuffer();
+      const raw = await file.arrayBuffer();
       if (generation !== this.generation) return null;
-      const buf = await new Promise<AudioBuffer>((res, rej) => {
-        const p = ctx.decodeAudioData(arr, res, rej);
-        if (p && p.then) p.then(res, rej);
-      });
+      const stripped = stripId3v2(raw);
+      let buf: AudioBuffer;
+      try {
+        buf = await decodeBuffer(ctx, stripped);
+      } catch (err) {
+        if (stripped === raw || generation !== this.generation) throw err;
+        buf = await decodeBuffer(ctx, raw);
+      }
       if (generation !== this.generation) return null;
       const base = file.name.replace(/\.[^.]+$/, '').toUpperCase().slice(0, 18) || 'SAMPLE';
       return this.addUser(base, buf);
@@ -429,6 +457,6 @@ export const sounds = {
     this.emit();
   },
 
-  peaks, condition, detectOnsets, makeBuffer,
+  peaks, condition, detectOnsets, makeBuffer, stripId3v2,
 };
 

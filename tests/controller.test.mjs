@@ -7,6 +7,7 @@ import { stack } from '../src/core/stack.ts';
 import { engine } from '../src/core/engine.ts';
 import { project } from '../src/core/project.ts';
 import { registerUi, ui } from '../src/core/bridge.ts';
+import { MAX_SOUND_SECONDS, MAX_USER_SAMPLES } from '../src/core/project-limits.ts';
 import { installAudioBuffer, recordingBuffer, TestAudioBuffer } from './audio-buffer.mjs';
 
 function deferred() {
@@ -602,3 +603,40 @@ for (const stage of ['validation', 'native buffer']) {
     assert.equal(intervals.size, 0);
   });
 }
+
+test('addFiles strips leading ID3v2 tags before decodeAudioData and falls back to raw if stripped decode fails', async (t) => {
+  app.clearSounds();
+  const seen = [];
+  let failFirst = true;
+  decoder(t, (buf) => {
+    seen.push(new Uint8Array(buf.slice(0)));
+    if (failFirst) { failFirst = false; return Promise.reject(new Error('stripped failed')); }
+    return Promise.resolve(recordingBuffer());
+  });
+  const payload = new Uint8Array([0xff, 0xfb, 0x90, 0x00, 1, 2, 3, 4]);
+  const raw = new Uint8Array(10 + 32 + payload.length);
+  raw.set([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 32], 0);
+  raw.set(payload, 42);
+  const file = new File([raw], 'tagged.mp3');
+  await app.addFiles([file]);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen[0], payload);
+  assert.deepEqual(seen[1], raw);
+  assertUserSounds(['TAGGED']);
+});
+
+test('addFiles surfaces library sample-frame limit errors instead of reporting decode failure', async (t) => {
+  app.clearSounds();
+  let remaining = MAX_USER_SAMPLES - 1000;
+  const chunkFrames = MAX_SOUND_SECONDS * 48000;
+  let i = 0;
+  while (remaining > 0) {
+    const len = Math.min(remaining, chunkFrames);
+    sounds.add(`FILL ${++i}`, new TestAudioBuffer({ length: len, numberOfChannels: 1, sampleRate: 48000 }), false, false);
+    remaining -= len;
+  }
+  decoder(t, () => Promise.resolve(recordingBuffer()));
+  await app.addFiles([new File(['audio'], 'overflow.mp3')]);
+  assert.match(app.toastMsg.text, /could not add overflow\.mp3:.*limit/);
+  assert.doesNotMatch(app.toastMsg.text, /could not decode/);
+});
