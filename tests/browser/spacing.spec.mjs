@@ -5,6 +5,8 @@ import { test, expect } from '@playwright/test';
 async function open(page) {
   await page.goto('/');
   await page.waitForFunction(() => Boolean(window.MR));
+  await page.locator('#panel-toggle').click();
+  await page.locator('#proto-tab-mix').click();
   await page.locator('#btn-orbit').click();
 }
 
@@ -55,7 +57,7 @@ for (const value of [0.37, 0.5]) {
     await open(page);
     await spacing(page, value);
     for (let index = 0; index < 7; index++) {
-      await page.getByRole('button', { name: `Select LYR.${index}`, exact: true }).click();
+      await page.locator('#proto-layers .proto-plate-pill').nth(index).click();
       assert.equal(await page.evaluate(() => window.MR.stack.selected), index);
       await page.locator('#stage').focus();
       const before = await page.evaluate(() => {
@@ -81,24 +83,20 @@ test('camera modes preserve chosen disc spacing', async ({ page }) => {
   }
 });
 
-test('disc spacing survives a downloaded project and a shared URL', async ({ page }) => {
+test('disc spacing survives a downloaded project', async ({ page }) => {
   await open(page);
   await spacing(page, 2.17);
+  await page.locator('#proto-tab-output').click();
   const downloading = page.waitForEvent('download');
   await page.locator('#btn-save-project').click();
   const download = await downloading;
   const payload = await readFile(await download.path());
   assert.equal(JSON.parse(payload).view.sepTarget, 2.17);
+  await page.locator('#proto-tab-mix').click();
   await spacing(page, 0.3);
+  await page.locator('#proto-tab-output').click();
   await page.locator('#project-input').setInputFiles({ name: 'spacing.json', mimeType: 'application/json', buffer: payload });
-  await expect(page.locator('#sl-sep')).toHaveValue('2.17');
-  assert.equal(await page.evaluate(() => window.MR.view.sep), 2.17);
-
-  await page.locator('#btn-share').click();
-  await page.waitForFunction(() => !window.MR.app.shareBusy && location.hash.startsWith('#mr2.'));
-  const url = page.url();
-  await page.goto(url);
-  await page.waitForFunction(() => Boolean(window.MR));
+  await page.locator('#proto-tab-mix').click();
   await expect(page.locator('#sl-sep')).toHaveValue('2.17');
   assert.equal(await page.evaluate(() => window.MR.view.sep), 2.17);
   assert.equal(await page.evaluate(() => window.MR.engine.playing), false);

@@ -165,38 +165,31 @@ test('export snapshot: later stem throw delay keeps the captured BPM in actual P
   }
 });
 
-for (const transport of ['JSON', 'share']) {
-  test(`fractional BPM: ${transport} creation roundtrip restores tempo and actual 16-bar audio`, async ({ page }, testInfo) => {
-    await setup(page, { bpm: 137.5, phraseBars: 8, phrases: 2, mode: 'loop' });
-    const restored = await page.evaluate(async (format) => {
-      const { engine, stack, exporter, project } = window.MR;
-      const snapshot = project.serialize();
-      const roundtrip = format === 'JSON'
-        ? JSON.parse(JSON.stringify(snapshot))
-        : await (async () => {
-          const { encodeShare, decodeShare } = await import('/src/core/share-codec.ts');
-          return decodeShare(await encodeShare(snapshot));
-        })();
-      engine.setBpm(60);
-      stack.phraseBars = 4;
-      exporter.phrases = 1;
-      exporter.mode = 'tail';
-      stack.plates[0].mute = true;
-      project.apply(roundtrip);
-      return { savedBpm: snapshot.global.bpm, serializedBpm: roundtrip.global.bpm,
-        bpm: engine.bpm, phraseBars: stack.phraseBars, phrases: exporter.phrases, mode: exporter.mode,
-        plates: stack.plates.length, muted: stack.plates[0].mute };
-    }, transport);
-    expect(restored).toEqual({ savedBpm: 137.5, serializedBpm: 137.5, bpm: 137.5,
-      phraseBars: 8, phrases: 2, mode: 'loop', plates: 7, muted: false });
-    const result = await exportAudio(page, 'mix');
-    await evidence(testInfo, 'restored-fractional-bpm-pcm', { restored, ...result }, {
-      bpm: 137.5, bars: 16, frames: Math.round(16 * 4 * 60 / 137.5 * SAMPLE_RATE), beatSeconds: 60 / 137.5,
-    });
-    expect(result.name).toBe('orbital-137.5bpm-16bars-from1-loop.wav');
-    assertTiming(result.measurement, { bpm: 137.5, bars: 16 });
+test('fractional BPM: JSON creation roundtrip restores tempo and actual 16-bar audio', async ({ page }, testInfo) => {
+  await setup(page, { bpm: 137.5, phraseBars: 8, phrases: 2, mode: 'loop' });
+  const restored = await page.evaluate(() => {
+    const { engine, stack, exporter, project } = window.MR;
+    const snapshot = project.serialize();
+    const roundtrip = JSON.parse(JSON.stringify(snapshot));
+    engine.setBpm(60);
+    stack.phraseBars = 4;
+    exporter.phrases = 1;
+    exporter.mode = 'tail';
+    stack.plates[0].mute = true;
+    project.apply(roundtrip);
+    return { savedBpm: snapshot.global.bpm, serializedBpm: roundtrip.global.bpm,
+      bpm: engine.bpm, phraseBars: stack.phraseBars, phrases: exporter.phrases, mode: exporter.mode,
+      plates: stack.plates.length, muted: stack.plates[0].mute };
   });
-}
+  expect(restored).toEqual({ savedBpm: 137.5, serializedBpm: 137.5, bpm: 137.5,
+    phraseBars: 8, phrases: 2, mode: 'loop', plates: 7, muted: false });
+  const result = await exportAudio(page, 'mix');
+  await evidence(testInfo, 'restored-fractional-bpm-pcm', { restored, ...result }, {
+    bpm: 137.5, bars: 16, frames: Math.round(16 * 4 * 60 / 137.5 * SAMPLE_RATE), beatSeconds: 60 / 137.5,
+  });
+  expect(result.name).toBe('orbital-137.5bpm-16bars-from1-loop.wav');
+  assertTiming(result.measurement, { bpm: 137.5, bars: 16 });
+});
 
 test('fractional BPM: plate cycle doubles grain spacing without changing export bar length', async ({ page }, testInfo) => {
   await setup(page, { bpm: 137.5, phraseBars: 4, phrases: 1, mode: 'loop', cycle: 4 });
@@ -243,15 +236,18 @@ test('tempo history: actual UI WAV/ZIP downloads and PLAY tempo change honor LOO
   await setup(page, { bpm: 112, phraseBars: 8, phrases: 1, mode: 'tail' });
   try {
     // Keyboard events exercise the mounted React controls, including phrase index -> bars mapping.
+    await page.locator('#proto-tab-mix').click();
     await page.locator('#sl-phrase').focus();
     await page.locator('#sl-phrase').press('Home');
-    for (let step = 0; step < 8; step++) await page.locator('#sl-bpm').press('ArrowRight');
+    await expect(page.locator('#sl-phrase')).toHaveAttribute('aria-valuetext', '4 BARS');
+    await page.locator('#proto-bpm').focus();
+    for (let step = 0; step < 8; step++) await page.locator('#proto-bpm').press('ArrowRight');
+    await expect(page.locator('#proto-bpm')).toHaveAttribute('aria-valuetext', '120 BPM');
+    await page.locator('#proto-tab-output').click();
     await page.locator('#len-row').getByRole('button', { name: '2 PHRASES', exact: true }).click();
     const loop = page.locator('#loop-row').getByRole('button', { name: 'LOOP', exact: true });
     await loop.click();
     await expect(loop).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('#sl-phrase')).toHaveAttribute('aria-valuetext', '4 BARS');
-    await expect(page.locator('#sl-bpm')).toHaveAttribute('aria-valuetext', '120 BPM');
 
     const mix = await measureDownload(page, await clickDownload(page, '#btn-export-wav'), testInfo, 'mix', 'ui-120bpm-loop.wav');
     const stems = await measureDownload(page, await clickDownload(page, '#btn-export-stems'), testInfo, 'stems', 'ui-120bpm-stems.zip');
@@ -265,7 +261,8 @@ test('tempo history: actual UI WAV/ZIP downloads and PLAY tempo change honor LOO
     await page.locator('#btn-play').click();
     await expect(page.locator('#btn-play')).toHaveAttribute('aria-pressed', 'true');
     await page.waitForFunction(() => window.MR.engine.ctx.currentTime > window.MR.engine.clock[0].t0 + 0.25);
-    for (let step = 0; step < 60; step++) await page.locator('#sl-bpm').press('ArrowLeft');
+    await page.locator('#proto-bpm').focus();
+    for (let step = 0; step < 60; step++) await page.locator('#proto-bpm').press('ArrowLeft');
     const played = await page.evaluate(() => ({ bpm: window.MR.engine.bpm,
       playing: window.MR.engine.playing, tempos: window.MR.engine.clock.map((segment) => segment.bps * 60) }));
     expect(played.bpm).toBe(60);

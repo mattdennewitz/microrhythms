@@ -40,17 +40,16 @@ interface PaletteCmd {
   run: () => void;
 }
 
-function CommandPalette({ onSwitchClassic }: { onSwitchClassic: () => void }) {
+function CommandPalette() {
   const rev = useRevision();
   const [query, setQuery] = useState('');
   const [idx, setIdx] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const itemRefs = useRef<Array<HTMLLIElement | null>>([]);
-  const switchRef = useRef(onSwitchClassic);
-  switchRef.current = onSwitchClassic;
 
   useEffect(() => {
+    flight.keys.clear();
     const prev = document.activeElement as HTMLElement | null;
     inputRef.current?.focus();
     return () => {
@@ -87,7 +86,6 @@ function CommandPalette({ onSwitchClassic }: { onSwitchClassic: () => void }) {
       { id: 'split', label: `Switch View Mode (${view.mode === 'ORBIT' ? 'SPLIT' : 'ORBIT'})`, hint: 'S', run: () => app.toggleMode() },
       { id: 'auto-orbit', label: 'Toggle Auto-Orbit', hint: 'O', run: () => app.toggleOrbit() },
       { id: 'shortcuts-modal', label: 'Show Keyboard Shortcuts Help', hint: '?', run: () => protoActions.setHelpOpen(true) },
-      { id: 'classic', label: 'Switch to Classic UI', run: () => switchRef.current() },
     ];
     stack.plates.forEach((p, i) => {
       list.push({ id: `sel-${i}`, label: `Select Layer ${p.name}`, hint: String(i + 1), run: () => app.select(i) });
@@ -211,6 +209,7 @@ function ShortcutsModal() {
   const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
+    flight.keys.clear();
     const prev = document.activeElement as HTMLElement | null;
     closeRef.current?.focus();
     return () => {
@@ -296,12 +295,12 @@ function ShortcutsModal() {
 }
 
 /** Isolated overlay subscriber so toggling modals never re-renders ProtoApp's main tree. */
-export function ProtoOverlays({ onSwitchClassic }: { onSwitchClassic: () => void }) {
+export function ProtoOverlays() {
   const paletteOpen = useProtoSelector((s) => s.paletteOpen);
   const helpOpen = useProtoSelector((s) => s.helpOpen);
   return (
     <>
-      {paletteOpen && <CommandPalette onSwitchClassic={onSwitchClassic} />}
+      {paletteOpen && <CommandPalette />}
       {helpOpen && <ShortcutsModal />}
     </>
   );

@@ -1,7 +1,7 @@
 /* Prototype root UI: TopBar, LayerStrip, HoverPill, Inspector drawer, FlightBar,
  * isolated ProtoOverlays (⌘K / / and ?), capture-phase key arbitration honoring WCAG 2.1.4,
  * and 0-re-render 60 fps onFrame DOM updates. */
-import { useCallback, useEffect, useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import './proto.css';
 import { flight } from '../core/flight';
 import { app } from '../app/controller';
@@ -26,11 +26,7 @@ function isTextEntry(target: EventTarget | null): boolean {
   return tag === 'SELECT' || tag === 'TEXTAREA' || el.isContentEditable;
 }
 
-export interface ProtoAppProps {
-  onSwitchClassic?: () => void;
-}
-
-export function ProtoApp({ onSwitchClassic }: ProtoAppProps) {
+export function ProtoApp() {
   if (window.MR_DEBUG) {
     window.MR_DEBUG.protoRenders = ((window.MR_DEBUG.protoRenders as number) || 0) + 1;
   }
@@ -49,25 +45,12 @@ export function ProtoApp({ onSwitchClassic }: ProtoAppProps) {
 
   useEffect(() => () => protoActions.closeOverlays(), []);
 
-  const switchClassic = useCallback(() => {
-    protoActions.closeOverlays();
-    if (onSwitchClassic) {
-      onSwitchClassic();
-    } else {
-      const url = new URL(location.href);
-      url.searchParams.delete('ui');
-      url.searchParams.delete('proto');
-      window.history.replaceState(window.history.state, '', url);
-      location.reload();
-    }
-  }, [onSwitchClassic]);
-
   return (
     <div id="proto-app" className="proto-root">
       <main>
         <h1 className="sr-only">Orbital Stack — micro-rhythm machine</h1>
         <ProtoStage />
-        <TopBar onSwitchClassic={switchClassic} />
+        <TopBar />
         <HoverPill />
         <LayerStrip />
         {flight.on && <FlightBar />}
@@ -76,7 +59,7 @@ export function ProtoApp({ onSwitchClassic }: ProtoAppProps) {
       <div id="drop-veil"><div>DROP AUDIO TO SAMPLE</div></div>
       <Toast />
       <LiveRegion />
-      <ProtoOverlays onSwitchClassic={switchClassic} />
+      <ProtoOverlays />
     </div>
   );
 }
@@ -107,6 +90,7 @@ function useProtoKeyCapture() {
       if ((e.metaKey || e.ctrlKey) && kLower === 'k') {
         e.preventDefault();
         e.stopPropagation();
+        flight.keys.clear();
         protoActions.togglePalette();
         return;
       }
@@ -123,6 +107,7 @@ function useProtoKeyCapture() {
       if (e.key === '/' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         e.stopPropagation();
+        flight.keys.clear();
         protoActions.setPaletteOpen(true);
         return;
       }
@@ -130,6 +115,7 @@ function useProtoKeyCapture() {
       if ((e.key === '?' || (e.code === 'Slash' && e.shiftKey)) && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         e.stopPropagation();
+        flight.keys.clear();
         protoActions.toggleHelp();
         return;
       }

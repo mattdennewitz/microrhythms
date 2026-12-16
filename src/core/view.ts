@@ -700,7 +700,15 @@ export const view = {
     // minimap: side view, axis horizontal, radius vertical
     const S = stack;
     const mw = Math.min(300 * dpr, (this.w - ui.panelWidth() * dpr) * 0.36), mh = 96 * dpr;
-    const mx = (this.w - ui.panelWidth() * dpr) - mw - 22 * dpr, my = this.h - mh - 92 * dpr; // clear of the fly dock
+    let bottomClear = 92;
+    if (typeof document !== 'undefined' && this.canvas) {
+      const fb = document.getElementById('proto-flight')?.getBoundingClientRect();
+      const cb = this.canvas.getBoundingClientRect();
+      if (fb && fb.height > 0 && cb.height > 0) {
+        bottomClear = Math.max(92, Math.ceil(cb.bottom - fb.top + 18));
+      }
+    }
+    const mx = (this.w - ui.panelWidth() * dpr) - mw - 22 * dpr, my = Math.max(24 * dpr, this.h - mh - bottomClear * dpr);
     const xs = S.plates.map((p) => this.plateX(p));
     const x0 = Math.min(...xs) - 1.2, x1 = Math.max(...xs) + 1, rMax = 2.1;
     const toX = (x: number) => mx + ((x - x0) / (x1 - x0)) * mw;

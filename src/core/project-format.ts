@@ -1,4 +1,4 @@
-/* Zod schemas are the shared boundary for versioned project files and URLs. */
+/* Zod schemas are the shared boundary for versioned project files. */
 import { z } from 'zod';
 import type { ProjectFile } from './project';
 import { stack } from './stack';

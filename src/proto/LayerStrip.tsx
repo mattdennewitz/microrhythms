@@ -46,7 +46,12 @@ export function LayerStrip() {
     };
     const onVis = () => { if (document.hidden) cancel(); };
     const onResize = () => {
-      meters.current.forEach((m) => { if (m) m.barW = 0; });
+      meters.current.forEach((m) => {
+        if (m) {
+          m.barW = 0;
+          m.lastPeak = -1;
+        }
+      });
     };
     window.addEventListener('blur', cancel);
     window.addEventListener('resize', onResize);

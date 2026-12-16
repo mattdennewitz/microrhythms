@@ -1,6 +1,5 @@
-/* Prototype stack canvas: extends Stage interaction with ORBIT / EDIT / FX tool modes,
- * single-polarity de-flickered drag-paint, right-click FX cycle, orbit fallbacks,
- * flight look override, and shared classic keyboard/wheel parity. */
+/* Stack canvas: ORBIT / EDIT / FX tool modes, single-polarity de-flickered drag-paint,
+ * right-click FX cycle, orbit fallbacks, flight look override, and shared keyboard/wheel controls. */
 import { useEffect, useRef } from 'react';
 import { engine } from '../core/engine';
 import { history } from '../core/history';

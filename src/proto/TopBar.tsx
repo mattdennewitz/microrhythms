@@ -1,5 +1,5 @@
 /* Top performance bar: Transport, scrubbable/editable BpmPill, Phrase/Style/Keep/Undo,
- * Flight/StageTool/Inspector/Palette/Classic controls. Tracks its own bottom edge via
+ * Flight/StageTool/Inspector/Palette controls. Tracks its own bottom edge via
  * ResizeObserver -> `--proto-topbar-bottom` so wrapped bars never overlap HoverPill or Toast. */
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { stack } from '../core/stack';
@@ -17,6 +17,8 @@ function BpmPill() {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(String(Math.round(engine.bpm)));
   const inputRef = useRef<HTMLInputElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   const dragRef = useRef<{ id: number; x: number; y: number; start: number; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
   const skipBlurCommit = useRef(false);
@@ -27,6 +29,9 @@ function BpmPill() {
       skipBlurCommit.current = false;
       inputRef.current?.focus();
       inputRef.current?.select();
+    } else if (restoreFocus.current) {
+      restoreFocus.current = false;
+      btnRef.current?.focus();
     }
   }, [editing]);
 
@@ -63,6 +68,7 @@ function BpmPill() {
   const reset112 = () => {
     skipBlurCommit.current = true;
     lastResetAt.current = performance.now();
+    if (editing) restoreFocus.current = true;
     setDraft('112');
     setEditing(false);
     engine.setBpm(112);
@@ -96,8 +102,8 @@ function BpmPill() {
         }}
         onKeyDown={(e) => {
           e.stopPropagation();
-          if (e.key === 'Enter') { e.preventDefault(); commit(draft); }
-          else if (e.key === 'Escape') { e.preventDefault(); skipBlurCommit.current = true; setEditing(false); }
+          if (e.key === 'Enter') { e.preventDefault(); restoreFocus.current = true; commit(draft); }
+          else if (e.key === 'Escape') { e.preventDefault(); skipBlurCommit.current = true; restoreFocus.current = true; setEditing(false); }
         }}
         onBlur={() => commit(draft)}
       />
@@ -106,6 +112,7 @@ function BpmPill() {
 
   return (
     <button
+      ref={btnRef}
       id="proto-bpm"
       type="button"
       className="proto-bpm"
@@ -193,7 +200,7 @@ function BpmPill() {
   );
 }
 
-export function TopBar({ onSwitchClassic }: { onSwitchClassic: () => void }) {
+export function TopBar() {
   const stageTool = useProtoSelector((s) => s.stageTool);
   const styleMenuOpen = useProtoSelector((s) => s.styleMenuOpen);
   const headerRef = useRef<HTMLElement>(null);
@@ -251,6 +258,7 @@ export function TopBar({ onSwitchClassic }: { onSwitchClassic: () => void }) {
   // Style menu outside-click dismissal, initial focus into menu, and focus restoration
   useEffect(() => {
     if (styleMenuOpen) {
+      flight.keys.clear();
       wasStyleOpen.current = true;
       skipStyleRestore.current = false;
       const focusIdx = openStyleFocusLast.current
@@ -441,14 +449,6 @@ export function TopBar({ onSwitchClassic }: { onSwitchClassic: () => void }) {
           onClick={() => protoActions.togglePalette()}
         >
           ⌘K
-        </button>
-        <button
-          id="proto-classic-switch"
-          type="button"
-          title="Return to Classic UI"
-          onClick={onSwitchClassic}
-        >
-          CLASSIC ↩
         </button>
       </div>
     </header>

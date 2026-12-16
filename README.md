@@ -169,41 +169,25 @@ member names use UTF-8, and completed exports are not retained by the exporter.
 plate (patterns, edits, FX, holds), the keep slots, flight settings and the ship's
 position, the chance seed (so a reopened project exports the same hits) and your own
 sounds, embedded as 16-bit audio. **⤒ OPEN .JSON** replaces the current machine with a
-saved one (playback stops; undo history starts fresh). Project files and shared links
-reset stopped plates to their deterministic, generated starting phases and fresh
-motion, rather than inheriting the outgoing machine's frozen positions. The stopped
-playhead position and earlier PLAY performance are not restored. Replacement also
-cancels pending sound imports and captures from the outgoing project.
+saved one (playback stops; undo history starts fresh). Project files reset stopped
+plates to their deterministic, generated starting phases and fresh motion, rather than
+inheriting the outgoing machine's frozen positions. The stopped playhead position and
+earlier PLAY performance are not restored. Replacement also cancels pending sound
+imports and captures from the outgoing project.
 
-**SHARE** copies a self-contained URL that restores the same project state,
-including patterns and edits, keep slots, custom sounds (the same 16-bit PCM as
-JSON files), flight settings, export settings and the deterministic chance seed.
-Playback does not start automatically. Links and project files use the same
-validated payload: `format: "orbital-stack"` and a **required integer `version: 1`**.
-Existing version-1 project exports remain supported within the safety budgets below;
-missing, malformed or unsupported versions are rejected before changing the machine.
-Inert out-of-range cells in older files are discarded on import. Custom sound IDs
-are preserved so random cut modes and exported fragments do not change on reopen.
+Project files use the validated payload `format: "orbital-stack"` and a **required
+integer `version: 1`**. Existing version-1 project exports remain supported within the
+safety budgets below; missing, malformed or unsupported versions are rejected before
+changing the machine. Inert out-of-range cells in older files are discarded on import.
+Custom sound IDs are preserved so random cut modes and exported fragments do not change
+on reopen.
 
-The URL hash updates at most every 500 ms using `history.replaceState`, without
-adding browser history entries. Share captures the setup at the click, including
-edits not yet written to the address bar. Hashes use
-`#mr2.<sha256-checksum>.<gzip-project>` with unpadded base64url components;
-no backend, R2, D1 or upload is involved. The checksum is checked before
-decompression. Broken, unsupported, oversized or schema-invalid links are rejected:
-the invalid hash is removed, an error is shown, and the current setup and playback
-are left unchanged. On initial load this leaves the untouched default setup.
-Older `#mr1.` share envelopes are not accepted; version-1 JSON files still import.
-
-The **entire URL** is limited to 16 KiB, with at most 1 MiB of decompressed JSON.
 Project imports and native sound additions are limited to 64 user sounds and
 8,640,000 total mono sample frames (180 seconds at 48 kHz), at most 90 seconds per
 sound. Names are bounded to 128 characters without invisible control characters.
-JSON project files have a 24 MiB input limit. Larger or less-compressible audio
-setups need **SAVE .JSON / OPEN .JSON** rather than a link. Sounds are never silently
-omitted, and messaging apps may impose shorter URL limits.
+JSON project files have a 24 MiB input limit.
 
-Project files and links are validated with [Zod 4](https://zod.dev/): strict object,
+Project files are validated with [Zod 4](https://zod.dev/): strict object,
 array, tuple, literal, enum, numeric and base64 schemas, without coercion or defaults.
 Zod refinements enforce sound identities, PCM frame budgets and cell bounds; a
 JSON-data preflight rejects accessors, inherited/decorated containers and prototype
@@ -211,13 +195,6 @@ keys before parsing. Unknown fields and invalid values are rejected, not silentl
 stripped, before state changes or native audio allocation. Imported labels are rendered only
 as text, never interpreted as HTML. Production assets also carry a Content Security
 Policy that blocks inline scripts, event handlers, objects and framing.
-
-**Integrity is not authenticity.** The checksum detects corruption, but anyone can
-construct another valid project and recompute it. A backend-free link cannot prove
-its author or prevent valid edits. It is not encrypted: anyone with the link can
-read the settings and embedded audio, which also appear in browser URL/history
-surfaces during automatic synchronization. If clipboard access is unavailable or
-denied, copy the address-bar URL after it updates.
 
 ## Your own sounds
 
@@ -312,21 +289,26 @@ src/core/engine.ts        beat clock, scheduler + queued switches, grains/FX, sp
 src/core/history.ts       undo / redo snapshots
 src/core/exporter.ts      WAV encoder, ZIP writer, captured export plans and actions
 src/core/project.ts       versioned save / open the whole machine as JSON
-src/core/project-format.ts strict Zod schemas for project files and share links
+src/core/project-format.ts strict Zod schemas for project files
 src/core/project-limits.ts shared sound budgets and Zod label schema
-src/core/share-codec.ts   bounded gzip / base64url state links
-src/app/sharing.ts       hash restoration, throttled synchronization and clipboard
 src/core/flight.ts        flight mode: ship, autopilot path, sensor read head
 src/core/view.ts          perspective camera + Canvas2D line-art, picking
 src/core/bridge.ts        the few things the core asks of the UI (panel width, keep slots, sync)
 src/app/controller.ts     every UI action and the UI's own state (keep slots, toasts, shortcuts)
 src/app/store.ts          change notifications for React + per-frame callbacks
 src/app/loop.ts           the frame loop: events → flashes, camera, listener, draw, HUD
-src/ui/App.tsx            page layout, flight dock, toast, live region, file drop
-src/ui/Panel.tsx          the side panel: transport, flight, compose, layer, output, handling
+src/proto/ProtoApp.tsx    root layout, capture-phase key arbitration, 0-re-render frame refs
+src/proto/TopBar.tsx      top performance rail, scrubbable BPM, phrase/style/keep/undo
+src/proto/LayerStrip.tsx  interactive 7-layer strip with level drag and 60 fps meters
+src/proto/Inspector.tsx   contextual 4-tab drawer (LAYER / MIX / SOUNDS / OUTPUT)
+src/proto/PlateMatrix.tsx unrolled 2D Canvas2D matrix with drag-paint & live playhead
+src/proto/FlightBar.tsx   contextual flight cockpit bar mounted while flying
+src/proto/HoverPill.tsx   contextual single-line hover/queued/cursor readout
+src/proto/Overlays.tsx    accessible Command Palette (⌘K / /) & Shortcuts modal (?)
+src/proto/ProtoStage.tsx  stack canvas: ORBIT/EDIT/FX tools, drag-paint, cursor
+src/proto/protoState.ts   prototype UI tool/tab/overlay store
 src/ui/Sounds.tsx         sound list, sample pool, fragment map
-src/ui/Hud.tsx            HUD readouts and meters (written per frame, outside React renders)
-src/ui/Stage.tsx          stack canvas: orbit, zoom, picking, keyboard cell cursor
+src/ui/shared.tsx         shared parameter defs, keep slots, hold/toast/output UI
 src/ui/keys.ts            window shortcuts and flight keys
 src/ui/controls.tsx       slider, segmented row, toggle, tap / long-press
 ```

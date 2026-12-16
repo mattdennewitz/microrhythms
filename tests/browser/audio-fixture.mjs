@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 export async function setup(page, options = {}) {
   await page.goto('/');
   await page.waitForFunction(() => Boolean(window.MR));
+  await page.locator('#panel-toggle').click();
+  await page.locator('#proto-tab-output').click();
   await page.locator('#output-block #btn-export-wav').waitFor();
   await page.evaluate((initialOptions) => {
     const check = (condition, message) => { if (!condition) throw new Error(message); };

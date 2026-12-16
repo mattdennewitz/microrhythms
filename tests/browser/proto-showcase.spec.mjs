@@ -12,21 +12,12 @@ function guardErrors(page) {
   return errors;
 }
 
-async function openProto(page, url = '/?ui=proto', viewport = { width: 1280, height: 800 }) {
+async function openProto(page, url = '/', viewport = { width: 1280, height: 800 }) {
   const errors = guardErrors(page);
   await page.setViewportSize(viewport);
   await page.goto(url);
-  await page.waitForFunction(() => Boolean(window.MR && window.MR_DEBUG?.uiMode === 'proto'));
+  await page.waitForFunction(() => Boolean(window.MR));
   await page.locator('#proto-topbar').waitFor();
-  return errors;
-}
-
-async function openClassic(page, url = '/', viewport = { width: 1280, height: 800 }) {
-  const errors = guardErrors(page);
-  await page.setViewportSize(viewport);
-  await page.goto(url);
-  await page.waitForFunction(() => Boolean(window.MR && window.MR_DEBUG?.uiMode === 'classic'));
-  await page.locator('#panel').waitFor();
   return errors;
 }
 
@@ -84,100 +75,39 @@ async function findExposedCell(page, plateIndex, { wantChip = null } = {}) {
   }, { index: plateIndex, want: wantChip });
 }
 
-test('startup via ?ui=proto & ?proto=1 and live switching preserve state, hash, and non-occlusion', async ({ page }) => {
-  // 1. Direct ?proto=1 entry
-  const errors = await openProto(page, '/?proto=1');
+test('startup at / mounts stage-first UI directly, stores no state in URL, and has no switcher chrome', async ({ page }) => {
+  const errors = await openProto(page, '/');
   assert.equal(await page.evaluate(() => window.MR.app.panelHidden), true);
   await expect(page.locator('#proto-topbar')).toBeVisible();
   await expect(page.locator('#proto-layers')).toBeVisible();
   await expect(page.locator('#stage')).toBeVisible();
+  await expect(page.locator('#ui-proto-switch')).toHaveCount(0);
+  await expect(page.locator('#proto-classic-switch')).toHaveCount(0);
 
-  // 2. Classic launch -> switch to proto -> switch back to classic
-  await page.goto('/');
-  await page.waitForFunction(() => Boolean(window.MR && window.MR_DEBUG?.uiMode === 'classic'));
-  await page.locator('#ui-proto-switch').waitFor();
-
-  // Verify #ui-proto-switch does not occlude the camera center or collide with #panel-toggle
-  const classicLayout = await page.evaluate(() => {
+  const launchLayout = await page.evaluate(() => {
     const { view } = window.MR;
     const b = view.canvas.getBoundingClientRect();
     const cx = b.left + (view.cx * b.width) / view.w;
     const cy = b.top + (view.cy * b.height) / view.h;
-    const sw = document.getElementById('ui-proto-switch').getBoundingClientRect();
-    const pt = document.getElementById('panel-toggle').getBoundingClientRect();
-    const overlap = !(sw.right <= pt.left || sw.left >= pt.right || sw.bottom <= pt.top || sw.top >= pt.bottom);
-    return { centerUnobscured: document.elementFromPoint(cx, cy) === view.canvas, overlap };
+    return { centerUnobscured: document.elementFromPoint(cx, cy) === view.canvas };
   });
-  assert.equal(classicLayout.centerUnobscured, true);
-  assert.equal(classicLayout.overlap, false);
+  assert.equal(launchLayout.centerUnobscured, true);
 
-  // Mutate state & set a #mr2. share hash before switching
-  await page.evaluate(async () => {
+  // Mutate state and verify the URL stays clean (no hash or query state written)
+  await page.evaluate(() => {
     const { engine, app } = window.MR;
     engine.setBpm(136);
     app.select(3);
-    app.setPanelHidden(false);
-    await app.share();
   });
-  await page.waitForFunction(() => location.hash.startsWith('#mr2.'));
-  const shareHash = await page.evaluate(() => location.hash);
-
-  // Click live switch to proto
-  await page.locator('#ui-proto-switch').click();
-  await page.waitForFunction(() => window.MR_DEBUG?.uiMode === 'proto');
-  const protoState = await page.evaluate(() => ({
-    search: location.search,
-    hash: location.hash,
-    bpm: window.MR.engine.bpm,
-    selected: window.MR.stack.selected,
-    panelHidden: window.MR.app.panelHidden,
-  }));
-  assert.ok(protoState.search.includes('ui=proto'));
-  assert.equal(protoState.hash, shareHash);
-  assert.equal(protoState.bpm, 136);
-  assert.equal(protoState.selected, 3);
-  assert.equal(protoState.panelHidden, true, 'Proto starts stage-first with Inspector closed');
-
-  // Switch back to classic and verify Classic's saved panelHidden=false & state are preserved
-  await page.locator('#proto-classic-switch').click();
-  await page.waitForFunction(() => window.MR_DEBUG?.uiMode === 'classic');
-  const backState = await page.evaluate(() => ({
-    search: location.search,
-    hash: location.hash,
-    bpm: window.MR.engine.bpm,
-    selected: window.MR.stack.selected,
-    panelHidden: window.MR.app.panelHidden,
-  }));
-  assert.equal(backState.search.includes('ui=proto'), false);
-  assert.equal(backState.hash, shareHash);
-  assert.equal(backState.bpm, 136);
-  assert.equal(backState.selected, 3);
-  assert.equal(backState.panelHidden, false);
+  await page.waitForTimeout(650);
+  const urlAfterEdit = await page.evaluate(() => ({ search: location.search, hash: location.hash }));
+  assert.equal(urlAfterEdit.search, '');
+  assert.equal(urlAfterEdit.hash, '');
   assert.deepEqual(errors, []);
 });
 
-test('visual clutter and persistent control count drop sharply vs. Classic baseline', async ({ page }) => {
-  // Measure Classic baseline
-  await openClassic(page, '/', { width: 1280, height: 800 });
-  const baseline = await page.evaluate(() => {
-    const isVisible = (el) => {
-      if (!el || el.closest('[inert], [hidden]')) return false;
-      const st = getComputedStyle(el);
-      if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
-      const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
-    };
-    const controls = Array.from(document.querySelectorAll('button, input, select')).filter(isVisible).length;
-    const panel = document.getElementById('panel');
-    const hintBlocks = Array.from(document.querySelectorAll('.hint, .help p, #hud-hint')).filter(isVisible).length;
-    return { controls, panelScrollH: panel ? panel.scrollHeight : 0, hintBlocks };
-  });
-  assert.ok(baseline.controls > 65, `baseline expected > 65 controls, got ${baseline.controls}`);
-  assert.ok(baseline.panelScrollH > 2000, `baseline expected > 2000 px panel scroll, got ${baseline.panelScrollH}`);
-  assert.ok(baseline.hintBlocks >= 5, `baseline expected inline hint prose, got ${baseline.hintBlocks}`);
-
-  // Measure Prototype on initial launch
-  const errors = await openProto(page, '/?ui=proto', { width: 1280, height: 800 });
+test('launch layout keeps persistent control count <= 29, 0 px overflow, and 0 idle prose walls', async ({ page }) => {
+  const errors = await openProto(page, '/', { width: 1280, height: 800 });
   const proto = await page.evaluate(() => {
     const isVisible = (el) => {
       if (!el || el.closest('[inert], [hidden]')) return false;
@@ -195,7 +125,7 @@ test('visual clutter and persistent control count drop sharply vs. Classic basel
     const overflowY = document.documentElement.scrollHeight - window.innerHeight;
     return { topbarControls, layerControls, allVisibleControls, proseHints, hoverVisible, overflowY };
   });
-  assert.ok(proto.allVisibleControls <= 30, `prototype expected <= 30 persistent controls, got ${proto.allVisibleControls} (topbar=${proto.topbarControls}, layers=${proto.layerControls})`);
+  assert.ok(proto.allVisibleControls <= 29, `expected <= 29 persistent controls, got ${proto.allVisibleControls} (topbar=${proto.topbarControls}, layers=${proto.layerControls})`);
   assert.equal(proto.overflowY <= 0, true, `expected 0 px vertical overflow, got ${proto.overflowY}`);
   assert.equal(proto.proseHints, 0, 'expected 0 inline prose hint paragraphs on launch');
   assert.equal(proto.hoverVisible, false, '#proto-hover must be hidden when idle');
@@ -242,6 +172,7 @@ test('reduced-step compound workflows: TopBar performance, tight-plate matrix/ed
   await page.getByRole('button', { name: 'MATRIX', exact: true }).click();
   const matrix = page.locator('#proto-matrix');
   await matrix.waitFor();
+  await page.waitForFunction(() => Math.abs(document.getElementById('panel').getBoundingClientRect().left - (window.innerWidth - 360)) < 1);
   const box = await matrix.boundingBox();
   assert.ok(box && box.width > 40 && box.height > 20);
   const key0Before = await page.evaluate(() => window.MR.stack.plates[2].chips.some((c) => c.key === 0));
@@ -361,11 +292,12 @@ test('100% capability parity across Transport, Compose, Layer, Stage tools, Flig
   await page.locator('#sound-list li.user .rm').first().click();
   assert.equal(await page.evaluate(() => window.MR.sounds.list.some((s) => !s.builtin)), false);
 
-  // ---- Inspector OUTPUT tab: phrases, loop/tail, export WAV, save/open JSON, share
+  // ---- Inspector OUTPUT tab: phrases, loop/tail, export WAV, save/open JSON (no URL share button)
   await page.getByRole('tab', { name: 'OUTPUT' }).click();
-  for (const id of ['#len-row', '#loop-row', '#btn-export-wav', '#btn-export-stems', '#export-status', '#btn-save-project', '#btn-open-project', '#btn-share']) {
+  for (const id of ['#len-row', '#loop-row', '#btn-export-wav', '#btn-export-stems', '#export-status', '#btn-save-project', '#btn-open-project']) {
     await expect(page.locator(`#panel ${id}`)).toBeVisible();
   }
+  await expect(page.locator('#btn-share')).toHaveCount(0);
   await page.locator('#loop-row button:has-text("LOOP")').click();
   await page.evaluate(() => { window.MR.stack.phraseBars = 1; });
   const wavDownloadPromise = page.waitForEvent('download');
@@ -384,9 +316,6 @@ test('100% capability parity across Transport, Compose, Layer, Stage tools, Flig
     mimeType: 'application/json',
     buffer: savedPayload,
   });
-  await page.locator('#btn-share').click();
-  await page.waitForFunction(() => location.hash.startsWith('#mr2.'));
-  assert.ok(page.url().includes('ui=proto'));
 
   // Close inspector before overlay & stage checks
   await page.keyboard.press('p');
@@ -481,6 +410,7 @@ test('dexterity burst: rapid keyboard sequence and single-polarity drag-paint ap
   await page.getByRole('button', { name: 'MATRIX', exact: true }).click();
   const matrix = page.locator('#proto-matrix');
   await matrix.waitFor();
+  await page.waitForFunction(() => Math.abs(document.getElementById('panel').getBoundingClientRect().left - (window.innerWidth - 360)) < 1);
   const box = await matrix.boundingBox();
   // Track 0 is the bottom row in PlateMatrix (tracks rendered bottom-to-top)
   const y = box.y + box.height * 0.75;
@@ -536,11 +466,17 @@ test('interactive latency bounds (<= 50 ms) and 60 fps zero-React-re-render inva
     assert.ok(ms <= 50, `${name} latency ${ms.toFixed(2)} ms exceeded 50 ms bound`);
   }
 
-  // Also check real Playwright end-to-end click latency on #proto-tool-btn & #panel-toggle
-  const tClick = performance.now();
+  // Measure in-browser click-to-paint (rAF) latency on #proto-tool-btn (<= 50 ms) plus real Playwright click
+  const clickRafMs = await page.evaluate(() => new Promise((resolve) => {
+    const btn = document.getElementById('proto-tool-btn');
+    const t0 = performance.now();
+    btn.click();
+    requestAnimationFrame(() => resolve(performance.now() - t0));
+  }));
+  assert.ok(clickRafMs <= 50, `in-browser click-to-paint took ${clickRafMs.toFixed(2)} ms (> 50 ms)`);
   await page.locator('#proto-tool-btn').click();
-  const clickMs = performance.now() - tClick;
-  assert.ok(clickMs < 250, `Playwright roundtrip click took ${clickMs.toFixed(1)} ms`);
+  assert.equal(await page.evaluate(() => document.getElementById('proto-tool-btn')?.textContent?.includes('FX')), true);
+  await page.locator('#proto-tool-btn').click();
 
   // Verify 60 fps zero-React-re-render invariant during active idle playback
   await page.locator('#btn-play').click();
@@ -564,7 +500,7 @@ for (const viewport of [
   { width: 740, height: 400 },
 ]) {
   test(`responsive layout & unobscured stage at ${viewport.width}x${viewport.height}`, async ({ page }) => {
-    const errors = await openProto(page, '/?ui=proto', viewport);
+    const errors = await openProto(page, '/', viewport);
 
     // Closed inspector: check no horizontal overflow & unobscured stage center
     const closed = await page.evaluate(() => {
@@ -831,6 +767,7 @@ test('review fixes: BPM reset preserves redo/activeSlot, EDIT/FX dblclick guard,
   await page.getByRole('button', { name: 'MATRIX', exact: true }).click();
   const matrix = page.locator('#proto-matrix');
   await matrix.waitFor();
+  await page.waitForFunction(() => Math.abs(document.getElementById('panel').getBoundingClientRect().left - (window.innerWidth - 360)) < 1);
   const box = await matrix.boundingBox();
   const y = box.y + box.height * 0.75;
   await page.mouse.move(box.x + box.width * (0.5 / 8), y);
@@ -1008,13 +945,53 @@ test('review fixes: modal Tab trap, valid combobox/listbox ARIA, style menu nav,
 
   // Idle flight must keep HoverPill hidden (no duplication with FlightBar)
   await page.evaluate(() => {
-    const { view, flight } = window.MR;
+    const { view, flight, app } = window.MR;
     view.hover = null;
     view.cursorCell = null;
-    if (!flight.on) flight.enter(true);
+    if (!flight.on) app.toggleFlight();
   });
   await page.waitForFunction(() => document.getElementById('proto-hover')?.hidden === true);
-  await page.evaluate(() => { if (window.MR.flight.on) window.MR.flight.exit(); });
+
+  // 8. FlightBar + open Inspector at 1280x800 hides LayerStrip so they never overlap
+  await expect(page.locator('#proto-flight')).toBeVisible();
+  await expect(page.locator('#proto-layers')).toBeHidden();
+
+  // 9. Holding thrust key ('w') + opening Command Palette (Ctrl/Meta+K, '/') or Help ('?') clears flight.keys
+  await page.keyboard.down('w');
+  assert.equal(await page.evaluate(() => window.MR.flight.keys.has('w')), true);
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(page.locator('#proto-palette')).toBeVisible();
+  assert.equal(await page.evaluate(() => window.MR.flight.keys.size), 0, '⌘K must clear held flight keys');
+  await page.keyboard.press('Escape');
+
+  await page.keyboard.down('w');
+  await page.keyboard.press('/');
+  await expect(page.locator('#proto-palette')).toBeVisible();
+  assert.equal(await page.evaluate(() => window.MR.flight.keys.size), 0, '/ must clear held flight keys');
+  await page.keyboard.press('Escape');
+
+  await page.keyboard.down('w');
+  await page.keyboard.press('Shift+/');
+  await expect(page.locator('#proto-help')).toBeVisible();
+  assert.equal(await page.evaluate(() => window.MR.flight.keys.size), 0, '? must clear held flight keys');
+  await page.keyboard.press('Escape');
+  await page.keyboard.up('w');
+
+  await page.evaluate(() => { if (window.MR.flight.on) window.MR.app.toggleFlight(); });
+
+  // 10. BpmPill restores focus to <button id="proto-bpm"> after Enter or Escape
+  await page.locator('#proto-bpm').click();
+  await expect(page.locator('input#proto-bpm')).toBeFocused();
+  await page.keyboard.type('108');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'proto-bpm');
+  assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'BUTTON');
+
+  await page.locator('#proto-bpm').click();
+  await expect(page.locator('input#proto-bpm')).toBeFocused();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'proto-bpm');
+  assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'BUTTON');
 
   assert.deepEqual(errors, []);
 });

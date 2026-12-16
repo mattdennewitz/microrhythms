@@ -1,4 +1,4 @@
-/* Prototype UI styles: scoped under .proto-root so classic / CSS is 100% untouched. */
+/* Orbital Stack UI styles */
 .proto-root {
   --proto-panel-w: 360px;
   --proto-active-panel-w: 360px;
@@ -689,6 +689,12 @@ body.panel-hidden .proto-root {
 }
 
 /* ---------------------------------------------------------------- Responsive */
+@media (max-width: 1480px) {
+  body.flying:not(.panel-hidden) .proto-layers {
+    display: none;
+  }
+}
+
 @media (max-width: 1100px) {
   body.flying .proto-layers {
     display: none;

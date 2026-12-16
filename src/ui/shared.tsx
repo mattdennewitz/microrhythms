@@ -1,5 +1,4 @@
-/* Shared UI constants, controls, section contents, and stage input handlers
- * reused by both Classic (src/ui/*) and Prototype (src/proto/*) interfaces. */
+/* Shared UI constants, controls, section contents, and stage input handlers. */
 import { useEffect, useRef, useState } from 'react';
 import { stack, type Plate } from '../core/stack';
 import { sounds } from '../core/sounds';
@@ -277,7 +276,7 @@ export function useFileDrop() {
   }, []);
 }
 
-/** Shared Sounds controls + SoundList used by Classic Panel and Proto Inspector. */
+/** Shared Sounds controls + SoundList used by Inspector. */
 export function SoundsContent() {
   const fileInput = useRef<HTMLInputElement>(null);
   const list = sounds.list;
@@ -327,7 +326,7 @@ export function SoundsContent() {
   );
 }
 
-/** Shared Output & Project controls used by Classic Panel and Proto Inspector. */
+/** Shared Output & Project controls used by Inspector. */
 export function OutputContent() {
   const projectInput = useRef<HTMLInputElement>(null);
   return (
@@ -387,15 +386,6 @@ export function OutputContent() {
           onClick={() => projectInput.current?.click()}
         >
           ⤒ OPEN .JSON
-        </button>
-        <button
-          id="btn-share"
-          type="button"
-          title="Copy a link to this setup, including settings and sounds"
-          disabled={app.shareBusy}
-          onClick={() => app.share()}
-        >
-          {app.shareBusy ? 'SHARING…' : 'SHARE'}
         </button>
       </div>
       <input

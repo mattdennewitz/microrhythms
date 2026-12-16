@@ -6,9 +6,9 @@
 
 The existing interface (`src/ui/*`) exposes every capability cleanly, but packs all controls into a single monolithic 330 px scrollable right sidebar (`#panel`, ~2,200 px scroll height) alongside a verbose multi-line telemetry HUD (`.hud-tr`, `.hud-hint`). That layout forces a false choice between **clutter** (leaving `#panel` open and scrolling constantly between transport, layer sliders, sounds, and export) and **blind performance** (pressing `P` to clear the stage, which hides `PLAY`, `TEMPO`, `NEW PHRASE`, `KEEP 1–4`, and `UNDO/REDO`).
 
-The proposed **"Stage-First Rail + Contextual Inspector"** architecture—implemented and runnable today via `/?ui=proto` (or clicking **`NEW UI ↗`** on `/`)—resolves this trade-off with five design goals:
+The **"Stage-First Rail + Contextual Inspector"** architecture—now the sole interface at `/`—resolves this trade-off with five design goals:
 
-1. **Stage-First Clarity**: Launch with the 3D orbital stack unobscured (`app.panelHidden === true`), reducing persistent chrome to **30** interactive controls (`16` in `#proto-topbar` + `14` in `#proto-layers`), `0 px` of main-workspace scroll overflow, and `0` persistent prose hint walls.
+1. **Stage-First Clarity**: Launch with the 3D orbital stack unobscured (`app.panelHidden === true`), reducing persistent chrome to **29** interactive controls (`15` in `#proto-topbar` + `14` in `#proto-layers`), `0 px` of main-workspace scroll overflow, and `0` persistent prose hint walls.
 2. **Zero-Scroll Performance Rail**: Keep transport (`PLAY`, scrubbable `BPM`, phrase/bar readout), phrase generation (`NEW PHRASE`, `STYLE`, `KEEP 1–4`), `UNDO`/`REDO`, `FLY`, stage tool mode, and layer mute/solo/level trim permanently reachable without opening a drawer.
 3. **Tabbed Contextual Inspector**: Reorganize the 2,200 px sidebar wall into a sleek 4-tab drawer (`LAYER` / `MIX` / `SOUNDS` / `OUTPUT`) plus a contextual bottom-center `FlightBar` (`#proto-flight`) that mounts only when `flight.on === true`.
 4. **Direct-Manipulation Dexterity**: Eliminate mandatory modifier chords (`Shift+click`, `Alt+click`) and 3D overlap occlusion by adding stage pointer tools (`ORBIT` / `EDIT` / `FX` with single-polarity de-flickered drag-paint) and an unrolled 2D Canvas2D `PlateMatrix` (`tracks × steps`, up to `96 × 10 = 960` cells) with live playhead and chip flash.
@@ -29,7 +29,7 @@ The proposed **"Stage-First Rail + Contextual Inspector"** architecture—implem
   3. `COMPOSE` (`NEW PHRASE`, 7 `Seg` style buttons, `KEEP` + 4 `KeepSlot`s, 4 sliders, 3 action buttons, `FX ON/OFF` + 4 FX toggles, 2 hint paragraphs)
   4. `LAYER` (plate `◀`/`▶`, 6 toggles/buttons, 14 `RHYTHM` sliders, 4 `CUT` buttons, 6 `FRAG` sliders, `CHOKE`, `<FragmentMap />`, `<Pool />` source buttons)
   5. `SOUNDS` (dropzone + `ADD SOUNDS`, `REC MIC`, `RESAMPLE 4s`, `BUILT-INS`, `CLEAR ALL`, `<SoundList />` rows with enable/preview/remove)
-  6. `OUTPUT` (`1/2/4 PHRASES`, `AS PLAYED/LOOP`, `EXPORT WAV`, `STEMS .ZIP`, `#export-status`, `SAVE .JSON`, `OPEN .JSON`, `SHARE`, flight note)
+  6. `OUTPUT` (`1/2/4 PHRASES`, `AS PLAYED/LOOP`, `EXPORT WAV`, `STEMS .ZIP`, `#export-status`, `SAVE .JSON`, `OPEN .JSON`, flight note)
   7. `HANDLING` (3 prose paragraphs + `SINGLE-KEY SHORTCUTS` toggle)
 - **`src/ui/controls.tsx` & `src/ui/keys.ts`**: Provides `Slider` (log/index mapping, `onStart` undo grouping, double-click reset, `aria-valuetext`), `Seg`, `Toggle`, `usePressable` (450 ms tap vs. hold), and global physical `e.code` shortcuts.
 
@@ -46,14 +46,14 @@ The proposed **"Stage-First Rail + Contextual Inspector"** architecture—implem
 
 ## 3. Proposed UI Architecture ("Stage-First Rail + Contextual Inspector")
 
-The prototype lives in `src/proto/` (`protoState.ts`, `ProtoApp.tsx`, `TopBar.tsx`, `HoverPill.tsx`, `Overlays.tsx`, `ProtoStage.tsx`, `LayerStrip.tsx`, `Inspector.tsx`, `PlateMatrix.tsx`, `FlightBar.tsx`, `proto.css`) — lazy-loaded via `React.lazy` from `src/main.tsx` so Classic `/` pays zero bundle cost — and shares controls, definitions, and stage input helpers with Classic via `src/ui/shared.tsx`.
+The new UI lives in `src/proto/` (`protoState.ts`, `ProtoApp.tsx`, `TopBar.tsx`, `HoverPill.tsx`, `Overlays.tsx`, `ProtoStage.tsx`, `LayerStrip.tsx`, `Inspector.tsx`, `PlateMatrix.tsx`, `FlightBar.tsx`, `proto.css`) and shares controls, definitions, and stage input helpers via `src/ui/shared.tsx`, `src/ui/controls.tsx`, `src/ui/Sounds.tsx`, and `src/ui/keys.ts`.
 
 ### 3.1 Top Performance Bar (`#proto-topbar`)
-Always visible at the top of the viewport (`flex-wrap: wrap`, `overflow: visible` so badges and popovers never clip), containing **16 persistent interactive controls** plus the non-interactive brand badge and live `#proto-pos` phrase/bar readout (`onFrame`):
+Always visible at the top of the viewport (`flex-wrap: wrap`, `overflow: visible` so badges and popovers never clip), containing **15 persistent interactive controls** plus the non-interactive brand badge and live `#proto-pos` phrase/bar readout (`onFrame`):
 
 - **Transport & Tempo**: `▶ PLAY / ■ STOP` (`#btn-play`), scrubbable `#proto-bpm` spinbutton (`role="spinbutton"`, `40–200 BPM`: drag horizontally/vertically to scrub, click to type numerically, double-click to reset `112 BPM`, `ArrowUp/Down/Left/Right` ±1 or `Shift` ±5), and live `#proto-pos` (`01.1/08 · P01`).
 - **Phrase & Scene Performance**: `NEW PHRASE` (`#btn-new-phrase`: tap = now, `Shift+click` or 450 ms hold = queue at next phrase line), `#proto-style-btn` (opens `#proto-style-menu` 7-style popover on demand), `KEEP` (`#btn-keep`), 4 `KeepSlot` pills (`#proto-keep-row`, where populated slots mount an unclipped `×` release button and accept `Delete`/`Backspace` on focus), and `↶` / `↷` (`#btn-undo` / `#btn-redo`).
-- **Mode, Tool & Utility**: `✈ FLY / LAND` (`#dock-fly`), `#proto-tool-btn` (cycles `ORBIT` → `EDIT` → `FX`), `INSPECTOR` (`#panel-toggle`, unified with `!app.panelHidden`), `⌘K` (`#proto-palette-btn`), and `CLASSIC ↩` (`#proto-classic-switch`).
+- **Mode, Tool & Utility**: `✈ FLY / LAND` (`#dock-fly`), `#proto-tool-btn` (cycles `ORBIT` → `EDIT` → `FX`), `INSPECTOR` (`#panel-toggle`, unified with `!app.panelHidden`), and `⌘K` (`#proto-palette-btn`).
 
 ### 3.2 Interactive Layer Strip (`#proto-layers`)
 Replaces passive `.hud-bl` meters at bottom-left with **14 persistent interactive controls** (`7` mute/shift-solo `.mbtn` buttons + `7` `.proto-plate-pill` plate pills):
@@ -74,7 +74,7 @@ Unified directly with `app.panelHidden` (`P`, `I`, `#panel-toggle`, or re-clicki
    - `MAP`: Reused `<FragmentMap />` live waveform/fragment display + `<Pool />`.
 2. **`MIX`**: Global mix & phrase (`MASTER`, `SPACE`, `THROW WET`, `EVOLVE`, `PHRASE`, `BREAKS`, `BEAT·ALL`), `REGEN ALL` / `MUTATE ALL`, `CHIP FX` (`FX ON/OFF` + 4 types), View & Spatial (`SPACING`, `ORBIT/SPLIT`, `AUTO-ORBIT`, `EAR`, `PAN`), and `SINGLE-KEY SHORTCUTS`.
 3. **`SOUNDS`**: File dropzone + `ADD SOUNDS`, `REC MIC`, `RESAMPLE 4s`, `BUILT-INS`, `CLEAR ALL`, and reused `<SoundList />`.
-4. **`OUTPUT`**: `1/2/4 PHRASES`, `AS PLAYED` / `LOOP`, `EXPORT WAV`, `STEMS .ZIP`, `#export-status`, `SAVE .JSON`, `OPEN .JSON`, `SHARE`, and `#export-flight-note`.
+4. **`OUTPUT`**: `1/2/4 PHRASES`, `AS PLAYED` / `LOOP`, `EXPORT WAV`, `STEMS .ZIP`, `#export-status`, `SAVE .JSON`, `OPEN .JSON`, and `#export-flight-note`.
 
 ### 3.4 Contextual Flight Bar (`#proto-flight`), Hover Pill (`#proto-hover`), & Dialogs (`⌘K` / `?`)
 - **`FlightBar` (`#proto-flight`)**: Mounted at bottom-center **only** while `flight.on === true`. Exposes `✈ LAND` (`#btn-fly`), `AUTOPILOT`/`MANUAL` (`#dock-auto`), `PASS: ALL/CHANCE`, `↺ RESTART`, touch/mouse hold buttons (`▲ THRUST`, `▼ REV`, `■ BRAKE`), `onFrame`-updated `NEAR`/`FLAM` readout (`#proto-flight-readout`), and all 5 inline flight sliders (`SENSOR`, `SENSOR LVL`, `HEADS MIX`, log-scale `PROXIMITY`, `SPEED`).
@@ -87,9 +87,9 @@ Unified directly with `app.panelHidden` (`P`, `I`, `#panel-toggle`, or re-clicki
 
 Measured at `1280×800` desktop launch (`app.panelHidden = false` in Classic vs. `app.panelHidden = true` in Prototype):
 
-| Metric / Workflow | Classic Baseline (`/`) | Orbital Prototype (`/?ui=proto`) | Improvement |
+| Metric / Workflow | Previous Baseline | New UI (`/`) | Improvement |
 | --- | --- | --- | --- |
-| **Persistent visible interactive controls on launch (`1280×800`)** | **> 65** visible (`~48+` in initial viewport + `~120` in `#panel` DOM) | **30** (`16` in `#proto-topbar` + `14` in `#proto-layers`) | **≥ 54% fewer** persistent controls |
+| **Persistent visible interactive controls on launch (`1280×800`)** | **> 65** visible (`~48+` in initial viewport + `~120` in `#panel` DOM) | **29** (`15` in `#proto-topbar` + `14` in `#proto-layers`) | **≥ 55% fewer** persistent controls |
 | **Main workspace vertical scroll overflow** | `#panel` ~2,200 px scroll column | **0 px** (workspace uncluttered; Inspector is tabbed) | **0 px** workspace scroll |
 | **Persistent telemetry & prose walls on screen** | 6–12 lines `.hud-tr` + `.hud-hint` + 6 `.hint` + 3 `HANDLING` ¶ | **0** lines when idle (`#proto-hover` hidden; `?` on demand) | **100% prose/wall removal** |
 | **Performance Loop** (`Play → Change Tempo → New Phrase → Keep Slot 1`) | Open/scroll `#panel` top if lower section active; 4+ actions + scroll | **0 scroll actions**, **4 direct actions** in `#proto-topbar` | Always reachable even with stage clear |
@@ -112,7 +112,7 @@ Every capability in `src/ui/` remains directly accessible in `ProtoApp`:
 | **Compose** | `New Phrase` (immediate & quantized hold/`⇧N`), 7 `Style`s, `Keep` + 4 `Slots` (next-bar / next-phrase / `×` & `Delete`), `Phrase` bars, `Breaks`, `Beat·All` (mixed state), `Throw Wet`, `Undo`/`Redo`, `Regen All`, `Mutate All`, `FX On/Off` + 4 FX types |
 | **Layer** | Plate `◀`/`▶`/keys `1–7`/strip click, `Hold`, `Mute`, `Solo`, `Dir`, `Regen`, `Draw`, all 14 `Rhythm` sliders, `Cut` (`overlap`/`divide`/`transient`/`random`) + all 6 `Fragments` sliders + `Choke`, `FragmentMap`, `Samples From` pool, stage & `PlateMatrix` chip/FX editing |
 | **Sounds** | `Add Sounds` (file picker + global `useFileDrop`), `Rec Mic`, `Resample 4s`, `Built-ins`, `Clear All`, per-sound enable/preview/remove |
-| **Output & Handling** | `1/2/4 Phrases`, `As Played / Loop`, `Export WAV`, `Stems .ZIP`, `Save .JSON`, `Open .JSON`, `Share`, `Single-Key Shortcuts` toggle |
+| **Output & Handling** | `1/2/4 Phrases`, `As Played / Loop`, `Export WAV`, `Stems .ZIP`, `Save .JSON`, `Open .JSON`, `Single-Key Shortcuts` toggle |
 
 ### 5.2 Direct-Manipulation & Keyboard Dexterity Enhancements
 
@@ -129,7 +129,7 @@ Every capability in `src/ui/` remains directly accessible in `ProtoApp`:
 ## 6. Performance & Architecture Invariants
 
 1. **Zero React Re-Renders During 60 fps Playback**: `startLoop` (`src/app/loop.ts`) and `onFrame` (`src/app/store.ts`) drive `#stage`, `#proto-pos`, `#proto-layers` meter bars/peaks, `#proto-hover`, `#proto-flight-readout`, `PlateMatrix`, and `FragmentMap` strictly via cached DOM refs and Canvas2D draws. `ProtoApp` increments `window.MR_DEBUG.protoRenders` in its render body—remaining completely constant over idle 60 fps playback.
-2. **Audio & Core Isolation**: Switching between Classic `/` and Prototype `?ui=proto` via `#ui-proto-switch` / `#proto-classic-switch` uses `window.history.replaceState` (preserving `#mr2.` share hashes and live Web Audio / `stack` / `engine` / `flight` singletons) without touching `src/core/*` or `src/app/*`.
+2. **Audio & Core Isolation**: All Web Audio, `stack`, `engine`, `flight`, `history`, `exporter`, and `project` singletons remain isolated in `src/core/*` and `src/app/*`.
 3. **Viewport Centering & Accessibility**: `Inspector` reuses `#panel` and `app.panelEl`, so `view.updateCamera` centers the 3D stack automatically at desktop (`1280×800`), landscape (`740×400`), and portrait (`390×844`) viewports. Interactive targets enforce `>= 24 px` (`>= 44 px` on `@media (pointer: coarse)`), toggles expose `aria-pressed`, sliders expose `aria-valuetext`, dialogs implement `role="dialog"` + `aria-modal="true"` with focus capture/restoration, and `#drop-veil`, `#toast`, and `#sr-live` remain intact.
 
 ---
@@ -143,8 +143,7 @@ npm install
 npm run dev
 ```
 
-- **Prototype Direct URL**: Open `http://localhost:5173/?ui=proto` (or `http://localhost:5173/?proto=1`).
-- **Live Switch from Classic**: Open `http://localhost:5173/` and click **`NEW UI ↗`** (`#ui-proto-switch`) in the bottom-right corner; return anytime via **`CLASSIC ↩`** (`#proto-classic-switch`).
+- **App URL**: Open `http://localhost:5173/`.
 
 ### Build & Preview Production Bundle
 

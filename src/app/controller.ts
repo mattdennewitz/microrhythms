@@ -13,7 +13,6 @@ import { view } from '../core/view';
 import { registerUi } from '../core/bridge';
 import type { FxType } from '../core/types';
 import { notify } from './store';
-import { sharing } from './sharing';
 
 const NARROW = 760;
 
@@ -22,8 +21,7 @@ export const app = {
   slots: [null, null, null, null] as Array<StackSnapshot | null>,
   activeSlot: null as number | null,
   shortcuts: true,               // single-key shortcuts (WCAG 2.1.4: can be turned off)
-  panelHidden: false,
-  hintGone: false,
+  panelHidden: true,
   dragover: false,
   cell: { track: 0, sector: 0 }, // keyboard cell cursor on the selected plate
   /** Toast and live-region messages carry a counter so an identical message re-shows. */
@@ -31,7 +29,6 @@ export const app = {
   announceMsg: { text: '', n: 0 },
   exportStatus: null as string | null, // null = the default summary line
   exportBusy: false,
-  shareBusy: false,
   mic: { state: 'idle' as 'idle' | 'starting' | 'recording', elapsed: 0 },
   resampling: false,
   importsPending: 0,
@@ -58,7 +55,7 @@ export const app = {
     try { this.shortcuts = localStorage.getItem('orbital.shortcuts') !== 'off'; } catch { /* storage blocked */ }
     engine.onEvolve = () => notify();
     engine.onSwitch = (sw) => this.afterSwitch(sw);
-    this.panelHidden = window.innerWidth <= NARROW;
+    this.panelHidden = true;
     registerUi(this);
   },
 
@@ -74,7 +71,6 @@ export const app = {
   async togglePlay() {
     if (engine.playing) engine.stop(); else await engine.start();
     this.announce(engine.playing ? 'playing from bar 1' : 'stopped');
-    if (engine.playing) this.hintGone = true;
     this.afterSwitch(); // autopilot pauses/resumes with playback
   },
 
@@ -95,7 +91,6 @@ export const app = {
   // ---------------------------------------------------------------- flight
   toggleFlight() {
     if (flight.on) flight.exit(); else flight.enter();
-    if (flight.on) this.hintGone = true;
     const resumed = flight.on && flight.saved;
     const msg = !flight.on ? 'landed — take off again to resume from here' : resumed ? 'flight resumed where you landed' : engine.playing ? 'flight — autopilot cruising · W/A/S/D to take the stick'
       : 'flight — autopilot cruises when you press play · W/A/S/D to fly now';
@@ -281,23 +276,6 @@ export const app = {
       this.exportStatus = msg;
       this.toast(msg);
     } catch (err) { this.toast(`could not save: ${(err as Error).message}`); console.error(err); }
-  },
-  async share() {
-    if (this.shareBusy) return;
-    this.shareBusy = true;
-    notify();
-    try {
-      await sharing.copy();
-      this.toast('share link copied');
-      this.announce('share link copied');
-    } catch (err) {
-      const message = `could not share: ${(err as Error).message}`;
-      this.toast(message);
-      this.announce(message);
-    } finally {
-      this.shareBusy = false;
-      notify();
-    }
   },
   async openProject(f: File) {
     try {
