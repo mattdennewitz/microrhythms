@@ -511,10 +511,59 @@ body.panel-hidden .proto-root {
   font-variant-numeric: tabular-nums;
 }
 
+.proto-seq-strip {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  margin-bottom: 6px;
+}
+
+.proto-seq-step {
+  position: relative;
+  flex: 1 1 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(232, 236, 238, 0.18);
+  background: rgba(5, 6, 7, 0.6);
+  color: var(--proto-ink-dim);
+  font-size: 7px;
+  letter-spacing: 0.08em;
+  line-height: 12px;
+  user-select: none;
+  pointer-events: none;
+}
+
+.proto-seq-step.active {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.proto-seq-step i {
+  position: absolute;
+  inset: 0;
+  background: rgba(232, 236, 238, 0.22);
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  will-change: transform;
+}
+
+.proto-seq-step span {
+  position: relative;
+  z-index: 1;
+  white-space: nowrap;
+  padding: 0 2px;
+}
+
 .proto-flight-sliders {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 6px;
+}
+
+.proto-flight-sliders.has-glide {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
 .proto-flight-sliders .slider {
@@ -745,7 +794,8 @@ body.panel-hidden .proto-root {
   body:not(.panel-hidden) .proto-flight {
     bottom: calc(var(--panel-height) + var(--safe-bottom) + 8px);
   }
-  .proto-flight-sliders {
+  .proto-flight-sliders,
+  .proto-flight-sliders.has-glide {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .proto-root #toast {
@@ -761,6 +811,9 @@ body.panel-hidden .proto-root {
   }
   .proto-flight-sliders {
     grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .proto-flight-sliders.has-glide {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
   }
 }
 

@@ -4,7 +4,7 @@
 import { useEffect, useRef } from 'react';
 import { flight } from '../core/flight';
 import { view } from '../core/view';
-import { signed } from '../core/util';
+import { clamp, signed } from '../core/util';
 import { app } from '../app/controller';
 import { notify, onFrame } from '../app/store';
 import { Slider, Toggle } from '../ui/controls';
@@ -12,18 +12,46 @@ import { autopilotLabel, HoldButton, pct } from '../ui/shared';
 
 export function FlightBar() {
   const readoutRef = useRef<HTMLSpanElement>(null);
+  const stepEls = useRef<Array<HTMLDivElement | null>>([]);
+  const fillEls = useRef<Array<HTMLElement | null>>([]);
 
   useEffect(() => {
     let last = '';
+    let lastStep = -1;
     return onFrame(() => {
       const el = readoutRef.current;
+      if (flight.seqOn && flight.seqSteps.length) {
+        const cur = flight.seqCur;
+        const idx = cur ? cur.index : 0;
+        const prog = cur ? cur.progress : 0;
+        for (let i = 0; i < flight.seqSteps.length; i++) {
+          const stepEl = stepEls.current[i];
+          const fillEl = fillEls.current[i];
+          if (stepEl && idx !== lastStep) stepEl.classList.toggle('active', i === idx);
+          if (fillEl) {
+            const p = i === idx ? prog : 0;
+            fillEl.style.transform = `scaleX(${p.toFixed(3)})`;
+          }
+        }
+        lastStep = idx;
+      } else if (lastStep !== -1) {
+        lastStep = -1;
+      }
       if (!el) return;
       const n = flight.near;
       const belt = view.beltHalf() > 0;
       const fieldTag = !n?.inside ? '' : belt ? ` · IN BELT ${n.inSlice}/${n.totalChips}` : ' · IN FIELD';
-      const next = n
+      const base = n
         ? `NEAR ${n.plate.name} · ΔX ${signed(n.dx, 2)}${fieldTag} · FLAM ${signed(n.flamMs, 1)} MS (${signed(n.steps, 2)} STEP)`
         : `OPEN SPACE · SPD ${flight.speed().toFixed(2)} U/S`;
+      let seqPrefix = '';
+      if (flight.seqOn && flight.seqSteps.length && flight.seqCur) {
+        const cur = flight.seqCur;
+        const step = flight.seqSteps[cur.index];
+        const warp = flight.paused() ? 'PAUSED' : cur.gliding ? 'GLIDE' : flight.seqTransition.toUpperCase();
+        seqPrefix = `SEQ ${cur.index + 1}/${flight.seqSteps.length} · ${step ? step.beats : 0}B · ${warp} · `;
+      }
+      const next = seqPrefix + base;
       if (next !== last) {
         last = next;
         el.textContent = next;
@@ -32,6 +60,7 @@ export function FlightBar() {
   }, []);
 
   const set = (fn: () => void) => { fn(); notify(); };
+  const showGlide = flight.seqOn && flight.seqTransition === 'glide';
 
   return (
     <section id="proto-flight" className="proto-flight" aria-label="Flight controls">
@@ -52,6 +81,29 @@ export function FlightBar() {
           <button id="btn-flight-teleport" type="button" title="Teleport to a random spot in the belt (T)" onClick={() => app.teleportFlight()}>
             ⌖ TELEPORT
           </button>
+          <Toggle id="btn-flight-seq" on={flight.seqOn} title="Toggle generative teleport sequencer (J)" onClick={() => app.toggleFlightSeq()}>
+            {flight.seqOn && flight.paused() ? '◈ SEQ ❚❚' : '◈ SEQ'}
+          </Toggle>
+          {flight.seqOn && (
+            <>
+              <Toggle
+                id="btn-seq-transition"
+                on={flight.seqTransition === 'glide'}
+                title="Teleport transition: direct JUMP or animated GLIDE (G)"
+                onClick={() => app.toggleSeqTransition()}
+              >
+                {flight.seqTransition === 'glide' ? 'WARP: GLIDE' : 'WARP: JUMP'}
+              </Toggle>
+              <button
+                id="btn-seq-reroll"
+                type="button"
+                title="Generate a new random teleport sequence (⇧J)"
+                onClick={() => app.rerollFlightSeq()}
+              >
+                ↻ NEW SEQ
+              </button>
+            </>
+          )}
           <button
             id="btn-extrude-shape"
             type="button"
@@ -67,7 +119,22 @@ export function FlightBar() {
         </div>
         <span id="proto-flight-readout" className="proto-flight-readout" ref={readoutRef}>OPEN SPACE</span>
       </div>
-      <div className="proto-flight-sliders">
+      {flight.seqOn && flight.seqSteps.length > 0 && (
+        <div className="proto-seq-strip" aria-hidden="true">
+          {flight.seqSteps.map((s, i) => (
+            <div
+              key={`${flight.seqSeed}-${i}`}
+              ref={(el) => { stepEls.current[i] = el; }}
+              className={'proto-seq-step' + (flight.seqCur?.index === i ? ' active' : '')}
+              style={{ flexGrow: s.beats }}
+            >
+              <i ref={(el) => { fillEls.current[i] = el; }} />
+              <span>{`L${s.plate} · ${s.beats}B`}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className={'proto-flight-sliders' + (showGlide ? ' has-glide' : '')}>
         <Slider
           id="sensorr" label="SENSOR" min={0.06} max={0.8} step={0.01} reset={0.38} value={flight.R}
           fmt={(v) => `${v.toFixed(2)} U`} onInput={(v) => set(() => { flight.R = v; })}
@@ -87,9 +154,17 @@ export function FlightBar() {
           onInput={(v) => set(() => { flight.falloff = v; })}
         />
         <Slider
-          id="thrust" label="SPEED" min={0.25} max={3} step={0.05} reset={1} value={flight.thrust}
+          id="thrust" label="SPEED" min={0} max={1} step={0.001} reset={1} value={flight.thrust}
+          toSlider={(v) => Math.log(v / 0.05) / Math.log(60)}
+          fromSlider={(s) => clamp(Math.round(0.05 * Math.pow(60, s) * 100) / 100, 0.05, 3)}
           fmt={(v) => `×${v.toFixed(2)}`} onInput={(v) => set(() => flight.setThrust(v))}
         />
+        {showGlide && (
+          <Slider
+            id="seqglide" label="GLIDE" min={0.1} max={1} step={0.05} reset={0.4} value={flight.seqGlide}
+            fmt={pct} onInput={(v) => set(() => flight.setSeqGlide(v))}
+          />
+        )}
         <Slider
           id="extrude" label="BELT" min={0} max={1} step={0.01} reset={0} value={view.extrudeTarget}
           fmt={(v) => (v === 0 ? 'FLAT' : pct(v))} onInput={(v) => app.setExtrude(v)}

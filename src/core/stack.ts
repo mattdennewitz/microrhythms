@@ -482,7 +482,7 @@ const STYLES = {
     structure(p, pick(STEP_CHOICES), pick([2, 3, 4, 6, 8]));
     p.dir = R() < 0.5 ? -1 : 1;
     p.density = rr(0.05, 0.7); p.scatter = R(); p.onBeat = R() * 0.5;
-    p.micro = R(); p.swing = R() * 0.3; p.grainMs = Math.round(rr(5, 600));
+    p.micro = R(); p.swing = R() * 0.3; p.grainMs = Math.round(rr(5, 1000));
     p.spread = Math.round(rr(0, 24)); p.chance = rr(0.3, 1); p.heads = pick([1, 1, 2, 3]);
     p.fxDensity = R() * 0.4; p.cut = pick(['overlap', 'divide', 'transient', 'random'] as const);
     p.choke = R() < 0.4; p.fadeIn = R() * 0.4; p.fadeOut = R() * 0.6;

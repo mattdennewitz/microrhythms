@@ -8,7 +8,7 @@
 import { stack, type StackSnapshot, type StyleName } from './stack';
 import { engine } from './engine';
 import { view, type ViewMode } from './view';
-import { flight, type FlightState } from './flight';
+import { flight, type FlightState, type SeqTransition } from './flight';
 import { exporter, type ExportMode } from './exporter';
 import { sounds } from './sounds';
 import { history } from './history';
@@ -21,6 +21,12 @@ export { validateProject } from './project-format';
 
 /** A user sound embedded in a project file. */
 export interface ProjectUserSound { id: number; name: string; enabled: boolean; sampleRate: number; pcm16: string }
+
+/** One step of a serialized teleport sequencer. */
+export interface ProjectSeqStep { plate: number; pos: [number, number, number]; fwd: [number, number, number]; beats: number }
+
+/** Serialized teleport sequencer state. */
+export interface ProjectSeqState { on: boolean; transition: SeqTransition; glide?: number; seed: number; phase: number; steps: ProjectSeqStep[] }
 
 /** The project file format, as written by `project.serialize()`. */
 export interface ProjectFile {
@@ -44,6 +50,7 @@ export interface ProjectFile {
   flight: {
     on: boolean; R: number; sensorGain: number; headMix: number; falloff: number; thrust: number; useChance: boolean;
     state: FlightState | null;
+    seq?: ProjectSeqState;
   };
   exporter: { phrases: number; mode: ExportMode };
 }
@@ -115,6 +122,21 @@ export const project = {
       flight: {
         on: F.on, R: F.R, sensorGain: F.sensorGain, headMix: F.headMix, falloff: F.falloff, thrust: F.thrust, useChance: F.useChance,
         state: F.on ? F.flightState() : F.saved,
+        ...((F.seqSteps.length > 0 || (F.on ? F.seqOn : F.savedSeqOn) || F.seqTransition !== 'jump' || F.seqGlide !== 0.4) ? {
+          seq: {
+            on: F.on ? F.seqOn : F.savedSeqOn,
+            transition: F.seqTransition,
+            glide: F.seqGlide,
+            seed: F.seqSeed,
+            phase: F.seqOn ? F.currentSeqPhase() : F.seqAnchor.phase0,
+            steps: F.seqSteps.map((s) => ({
+              plate: s.plate,
+              pos: [s.pos[0], s.pos[1], s.pos[2]] as [number, number, number],
+              fwd: [s.fwd[0], s.fwd[1], s.fwd[2]] as [number, number, number],
+              beats: s.beats,
+            })),
+          },
+        } : {}),
       },
       exporter: { phrases: X.phrases, mode: X.mode },
     };
@@ -224,8 +246,27 @@ export const project = {
     F.R = f.R; F.sensorGain = f.sensorGain; F.headMix = f.headMix;
     F.falloff = f.falloff; F.thrust = f.thrust; F.useChance = f.useChance;
     F.saved = f.state;
+    F.seqOn = false; F.savedSeqOn = false; F.seqSteps = []; F.seqTotalBeats = 0;
+    F.seqTransition = 'jump'; F.seqGlide = 0.4; F.seqSeed = 0; F.seqAnchor = { b0: 0, phase0: 0, speed: f.thrust };
+    F.prevSeqAnchor = null; F.lastSeqPhase = 0; F.seqSkipFirstGlide = false;
+    F.seqCur = null; F.seqTrackCut = false; F.lastSeqStepIdx = -1;
+    if (f.seq) {
+      let startBeat = 0;
+      F.seqSteps = f.seq.steps.map((s) => {
+        const step = { plate: s.plate, pos: s.pos.slice(), fwd: s.fwd.slice(), beats: s.beats, startBeat };
+        startBeat += s.beats;
+        return step;
+      });
+      F.seqTotalBeats = startBeat;
+      F.seqTransition = f.seq.transition;
+      F.seqGlide = f.seq.glide ?? 0.4;
+      F.seqSeed = f.seq.seed;
+      F.seqAnchor = { b0: 0, phase0: f.seq.phase, speed: f.thrust };
+      F.lastSeqPhase = f.seq.phase;
+      F.savedSeqOn = f.seq.on;
+    }
     if (f.on && !F.on) U.toggleFlight();
-    else if (!f.on && F.on) { U.toggleFlight(); F.saved = f.state; }
+    else if (!f.on && F.on) { U.toggleFlight(); F.saved = f.state; F.savedSeqOn = f.seq?.on ?? false; }
     else if (f.on && F.on) { F.enter(); U.syncAutopilot(); }
 
     // export

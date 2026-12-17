@@ -106,6 +106,8 @@ export const app = {
   syncAutopilot() { notify(); },
   restartFlightPath() {
     flight.saved = null;
+    flight.seqOn = false;
+    flight.savedSeqOn = false;
     if (flight.on) flight.enter(true);
     this.toast('flight path restarts at the first plate');
   },
@@ -113,6 +115,33 @@ export const app = {
   teleportFlight() {
     const dest = flight.teleport();
     const msg = `teleported → ${dest.plate.name} · ΔX ${signed(dest.dx, 2)} · manual (C autopilot)`;
+    this.toast(msg);
+    this.announce(msg);
+  },
+  toggleFlightSeq() {
+    if (flight.on && flight.seqOn) {
+      flight.disengageSeq();
+      const msg = 'teleport sequencer off — manual hover';
+      this.toast(msg);
+      this.announce(msg);
+      return;
+    }
+    const steps = flight.engageSeq();
+    const msg = `teleport sequencer · ${steps.length} steps · ${flight.seqTransition.toUpperCase()} (G warp · ⇧J new)`;
+    this.toast(msg);
+    this.announce(msg);
+  },
+  rerollFlightSeq() {
+    const steps = flight.rerollSeq();
+    const msg = `new teleport sequence · ${steps.length} steps · ${flight.seqTotalBeats} beats`;
+    this.toast(msg);
+    this.announce(msg);
+  },
+  toggleSeqTransition() {
+    const next = flight.toggleSeqTransition();
+    const msg = next === 'glide'
+      ? 'sequencer warp · GLIDE (sweeps sounds between)'
+      : 'sequencer warp · JUMP (direct cuts)';
     this.toast(msg);
     this.announce(msg);
   },
@@ -147,7 +176,7 @@ export const app = {
   holdKey(key: string, down: boolean) {
     if (down) {
       if (!flight.on) return false;
-      if (flight.autopilot) { flight.takeManual(); notify(); }
+      if (flight.autopilot || flight.seqOn) { flight.takeManual(); notify(); }
       flight.keys.add(key);
       return true;
     }

@@ -26,12 +26,17 @@ function onKeyDown(e: KeyboardEvent) {
     if (code.startsWith('Shift')) { F.keys.add('shift'); return; }
     if (letter.length === 1 && 'wasdqex'.includes(letter)) {
       e.preventDefault();
-      if (letter !== 'x' && F.autopilot) { F.takeManual(); app.toast('manual — C re-engages autopilot'); }
+      if (letter !== 'x' && (F.autopilot || F.seqOn)) {
+        const wasSeq = F.seqOn;
+        F.takeManual();
+        app.toast(wasSeq ? 'manual — J re-engages sequencer' : 'manual — C re-engages autopilot');
+      }
       F.keys.add(letter);
       return;
     }
     if (e.repeat) return;
     if (letter === 'c') { app.toggleAutopilot(); return; }
+    if (letter === 'g' && F.seqOn) { app.toggleSeqTransition(); return; }
     if (k === 'Escape') { app.toggleFlight(); return; }
   }
   if (e.repeat && k !== 'ArrowLeft' && k !== 'ArrowRight') return; // held keys don't re-toggle
@@ -61,6 +66,7 @@ function onKeyDown(e: KeyboardEvent) {
   else if (letter === 'o') app.toggleOrbit();
   else if (letter === 'b') { if (sh) app.cycleExtrudeShape(); else app.toggleExtrude(); }
   else if (letter === 't') app.teleportFlight();
+  else if (letter === 'j') { if (sh) app.rerollFlightSeq(); else app.toggleFlightSeq(); }
   else if (letter === 'p') app.togglePanel();
   else if (letter === 'r') { if (sh) app.regenAll(); else app.regen(); }
   else if (letter === 'm') { if (sh) app.mutateAll(); else app.toggleMute(); }

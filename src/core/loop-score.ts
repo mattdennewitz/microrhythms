@@ -33,7 +33,7 @@ export interface LoopGrain {
   z: number;
   panModel: PanningModelType;
 }
-export interface LoopPose { time: number; pose: Pose; tones: number[] }
+export interface LoopPose { time: number; pose: Pose; tones: number[]; cut?: boolean }
 export interface LoopWarmup { maxDuration: number; hasThrow: boolean }
 /** Counts describe retained musical state, independently of future crossings. */
 export interface LoopMetadata {
@@ -250,23 +250,34 @@ export function captureLoopScore(options: LoopCaptureOptions, makeScheduler: Loo
     flight && (!flight.activeAt || flight.activeAt(t)) ? flight : null;
   const poses: LoopPose[] = [];
   const fallback = copyPose(options.listenerPose || view.homePose());
-  const addPose = (time: number) => {
-    const pose = copyPose(flight ? flight.poseAt(time) : fallback);
+  const addPose = (time: number, before = false, cut = false) => {
+    const pose = copyPose(flight ? flight.poseAt(time, before) : fallback);
     const listenerActiveAt = flight?.listenerActiveAt ?? flight?.activeAt;
-    const fc = flight && (!listenerActiveAt || listenerActiveAt(time)) ? flight : null;
+    const fc = flight && (!listenerActiveAt || listenerActiveAt(time, before)) ? flight : null;
     // Tones retain bus order, including currently inaudible plates.
     const tones = plateXs.map((x) => {
       return fc ? clamp(18000 * Math.exp(-Math.max(0, Math.abs(x - pose.pos[0]) - bh) * 1.1 / Math.max(0.2, fc.falloff)), 500, 18000)
         : clamp(18000 * Math.exp(-(Math.hypot(x - pose.pos[0], pose.pos[1], pose.pos[2]) - 4.5) * 0.32), 700, 18000);
     });
     Object.freeze(pose.pos); Object.freeze(pose.fwd); Object.freeze(pose.up);
-    poses.push(Object.freeze({ time, pose: Object.freeze(pose), tones: Object.freeze(tones) as unknown as number[] }));
+    poses.push(Object.freeze({ time, pose: Object.freeze(pose), tones: Object.freeze(tones) as unknown as number[], ...(cut ? { cut: true } : {}) }));
   };
   addPose(0);
   if (flight?.moving) {
-    for (let t = 0.05; t < seconds; t += 0.05) addPose(t);
+    const boundaries = new Set<number>(flight.knotsIn ? flight.knotsIn(0, seconds) : []);
+    const times = new Set<number>(boundaries);
+    for (let t = 0.05; t < seconds; t += 0.05) times.add(t);
     const last = Math.max(0, seconds - 1 / 192000);
-    if (last > poses[poses.length - 1].time) addPose(last);
+    if (last > 0) times.add(last);
+    for (const t of [...times].sort((a, b) => a - b)) {
+      if (t <= 0 || t >= seconds) continue;
+      if (boundaries.has(t)) {
+        addPose(t, true, false);
+        addPose(t, false, true);
+      } else {
+        addPose(t, false, false);
+      }
+    }
   }
   const metadataFor = (onlyPlate: Plate | null = null): LoopWarmup => {
     let maxDuration = 0, hasThrow = false;

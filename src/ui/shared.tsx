@@ -23,6 +23,7 @@ export function nearestIndex(arr: number[], v: number): number {
 }
 
 export function autopilotLabel(): string {
+  if (flight.seqOn) return 'AUTOPILOT';
   return !flight.autopilot ? 'MANUAL' : flight.paused() ? 'AUTOPILOT ❚❚' : 'AUTOPILOT';
 }
 
@@ -91,9 +92,9 @@ export const RHYTHM: LayerDef[] = [
 ];
 
 export const FRAG: LayerDef[] = [
-  { key: 'grainMs', label: 'SIZE', min: 5, max: 600, step: 1,
-    toSlider: (v) => Math.round(Math.log(v / 5) / Math.log(120) * 1000) / 1000 * 595 + 5,
-    fromSlider: (s) => Math.round(5 * Math.pow(120, (s - 5) / 595)),
+  { key: 'grainMs', label: 'SIZE', min: 5, max: 1000, step: 1,
+    toSlider: (v) => Math.round(Math.log(v / 5) / Math.log(200) * 1000) / 1000 * 995 + 5,
+    fromSlider: (s) => Math.round(5 * Math.pow(200, (s - 5) / 995)),
     fmt: (v) => `${v} MS`, apply: (v) => { P().grainMs = v; } },
   { key: 'slices', label: 'SLICES', min: 2, max: 64, step: 1, fmt: (v) => String(v), apply: (v) => { P().slices = v; } },
   { key: 'fadeIn', label: 'FADE IN', min: 0, max: 0.5, step: 0.01, fmt: pct, apply: (v) => { P().fadeIn = v; } },
@@ -397,7 +398,7 @@ export function OutputContent() {
         onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) app.openProject(f); }}
       />
       <p className="hint" id="export-flight-note" hidden={!flight.on}>
-        LOOP captures your current ship position, heading and plate pattern at click — manual or autopilot, playing or stopped. AS PLAYED renders the performance from PLAY bar 1, including its flight history.
+        LOOP captures your current ship position (or active teleport sequence) and plate pattern at click — playing or stopped. AS PLAYED renders the performance from PLAY bar 1, including its flight history.
       </p>
     </>
   );

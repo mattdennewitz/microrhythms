@@ -70,7 +70,7 @@ const plateSchema = strictObject({
   density: unit, scatter: unit, onBeat: unit, micro: unit, chance: unit, rest: unit, fxDensity: unit,
   drift: z.number().min(-0.03).max(0.03),
   swing: z.number().min(0).max(0.5),
-  grainMs: z.number().min(5).max(600),
+  grainMs: z.number().min(5).max(1000),
   spread: z.number().min(0).max(24),
   transpose: z.number().min(-24).max(24),
   heads: z.int().min(1).max(4),
@@ -84,11 +84,33 @@ const plateSchema = strictObject({
 });
 const stackSchema = boundedArray(plateSchema, 7, 7);
 const vector = jsonData(z.tuple([z.number(), z.number(), z.number()]), 3);
+const unitVector = vector.refine((v) => Math.abs(Math.hypot(...v) - 1) <= 1e-6, 'Expected a unit forward vector');
 const flightStateSchema = strictObject({
   pos: vector, autopilot: z.boolean(), tau: z.number(), yaw: z.number(),
   pitch: z.number().min(-Math.PI / 2).max(Math.PI / 2),
   lookYaw: z.number(), lookPitch: z.number().min(-1.3).max(1.3),
-  fwd: vector.refine((v) => Math.abs(Math.hypot(...v) - 1) <= 1e-6, 'Expected a unit forward vector'),
+  fwd: unitVector,
+});
+const seqStepSchema = strictObject({
+  plate: z.int().min(0).max(6),
+  pos: vector,
+  fwd: unitVector,
+  beats: z.number().min(0.25).max(32),
+});
+const seqStateSchema = strictObject({
+  on: z.boolean(),
+  transition: z.enum(['jump', 'glide']),
+  glide: z.number().min(0.1).max(1).optional(),
+  seed,
+  phase: z.number().min(0),
+  steps: boundedArray(seqStepSchema, 32),
+}).superRefine((s, ctx) => {
+  if (Object.hasOwn(s, 'glide') && s.glide === undefined) {
+    ctx.addIssue({ code: 'custom', path: ['glide'], message: 'Omit optional field rather than setting it to undefined' });
+  }
+  if (s.on && s.steps.length === 0) {
+    ctx.addIssue({ code: 'custom', path: ['steps'], message: 'Active sequencer requires at least one step' });
+  }
 });
 
 const pcmSchema = z.string().min(4).max(Math.ceil(MAX_USER_SAMPLES * 2 / 3) * 4)
@@ -154,8 +176,13 @@ const projectSchema = strictObject({
   }),
   flight: strictObject({
     on: z.boolean(), R: z.number().min(0.06).max(0.8), sensorGain: z.number().min(0).max(1.5),
-    headMix: unit, falloff: z.number().min(0.15).max(3), thrust: z.number().min(0.25).max(3),
+    headMix: unit, falloff: z.number().min(0.15).max(3), thrust: z.number().min(0.05).max(3),
     useChance: z.boolean(), state: flightStateSchema.nullable(),
+    seq: seqStateSchema.optional(),
+  }).superRefine((f, ctx) => {
+    if (Object.hasOwn(f, 'seq') && f.seq === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['seq'], message: 'Omit optional field rather than setting it to undefined' });
+    }
   }),
   exporter: strictObject({ phrases: z.literal([1, 2, 4]), mode: z.enum(['tail', 'loop']) }),
 }).superRefine((project, ctx) => {

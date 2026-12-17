@@ -68,6 +68,9 @@ function CommandPalette() {
       { id: 'redo', label: 'Redo', hint: '⇧⌘Z', run: () => app.redo() },
       { id: 'fly', label: flight.on ? 'Land Flight' : 'Enter 3D Flight', hint: 'F', run: () => app.toggleFlight() },
       { id: 'teleport', label: 'Teleport to Random Spot in Belt', hint: 'T', run: () => app.teleportFlight() },
+      { id: 'seq-toggle', label: flight.seqOn ? 'Disengage Teleport Sequencer' : 'Engage Teleport Sequencer', hint: 'J', run: () => app.toggleFlightSeq() },
+      { id: 'seq-reroll', label: 'New Teleport Sequence (Re-roll)', hint: '⇧J', run: () => app.rerollFlightSeq() },
+      { id: 'seq-warp', label: `Sequencer Warp: Switch to ${flight.seqTransition === 'glide' ? 'JUMP' : 'GLIDE'}`, hint: 'G', run: () => app.toggleSeqTransition() },
       { id: 'extrude-toggle', label: view.extrudeTarget > 0 ? 'Flatten 3D Belt Extrusion' : 'Enable 3D Belt Extrusion', hint: 'B', run: () => app.toggleExtrude() },
       { id: 'extrude-cycle', label: 'Cycle 3D Belt Shape', hint: '⇧B', run: () => app.cycleExtrudeShape() },
       { id: 'extrude-belt', label: 'Set 3D Belt Shape: BELT', run: () => app.setExtrudeShape('belt') },
@@ -282,6 +285,8 @@ function ShortcutsModal() {
               <li><kbd>[ ]</kbd> Orbit · <kbd>- =</kbd> Zoom · <kbd>0</kbd> Reset view</li>
               <li><kbd>F</kbd> Fly / Land · <kbd>C</kbd> Autopilot / Manual</li>
               <li><kbd>T</kbd> Teleport to random belt spot</li>
+              <li><kbd>J</kbd> / <kbd>⇧J</kbd> Teleport sequencer / new sequence</li>
+              <li><kbd>G</kbd> Sequencer warp: JUMP / GLIDE</li>
               <li><kbd>B</kbd> / <kbd>⇧B</kbd> 3D belt extrusion / shape</li>
               <li><kbd>W A S D Q E</kbd> Steer · <kbd>⇧</kbd> Boost · <kbd>X</kbd> Brake</li>
               <li><kbd>Esc</kbd> Close overlay or land flight</li>

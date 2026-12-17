@@ -876,10 +876,15 @@ export const view = {
     [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dy]) => { g.moveTo(cx + dx * rr * 1.4, cy + dy * rr * 1.4); g.lineTo(cx + dx * rr * 2.2, cy + dy * rr * 2.2); });
     g.stroke();
     // velocity marker: where we're actually heading
-    const v = Fl.autopilot ? null : Fl.vel;
+    const v = Fl.autopilot || Fl.seqOn ? null : Fl.vel;
     const sp = Fl.speed();
     if (sp > 0.01) {
-      const dir = v ? v : (() => { const a = Fl.apPos(Fl.clock()), b = Fl.apPos(Fl.clock() + 0.2); return [b[0] - a[0], b[1] - a[1], b[2] - a[2]]; })();
+      const dir = v ? v : (() => {
+        const t = Fl.clock();
+        const a = Fl.seqOn ? Fl.seqPosAt(t) : Fl.apPos(t);
+        const b = Fl.seqOn ? Fl.seqPosAt(t + 0.05) : Fl.apPos(t + 0.2);
+        return [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      })();
       const q = this.project(this.pos[0] + dir[0] * 50, this.pos[1] + dir[1] * 50, this.pos[2] + dir[2] * 50);
       if (q && Math.abs(q[0] - cx) < this.w && Math.abs(q[1] - cy) < this.h) {
         g.beginPath(); g.arc(q[0], q[1], 4 * dpr, 0, TAU);
@@ -951,6 +956,39 @@ export const view = {
       g.lineWidth = (near ? 3 : 2) * dpr;
       g.beginPath(); g.moveTo(X, yBot); g.lineTo(X, yTop); g.stroke();
     });
+    if (Fl.seqOn && Fl.seqSteps.length > 0) {
+      const steps = Fl.seqSteps, N = steps.length;
+      const pts = steps.map((s) => [toX(s.pos[0]), toY(Math.min(rMax, Math.hypot(s.pos[1], s.pos[2])))]);
+      g.lineWidth = 1 * dpr;
+      if (Fl.seqTransition === 'jump') g.setLineDash([2 * dpr, 4 * dpr]);
+      g.strokeStyle = Fl.seqTransition === 'glide' ? 'rgba(232,236,238,0.28)' : 'rgba(232,236,238,0.2)';
+      g.beginPath();
+      for (let i = 0; i < N; i++) {
+        const a = pts[i], b = pts[(i + 1) % N];
+        g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]);
+      }
+      g.stroke();
+      g.setLineDash([]);
+      if (Fl.seqTransition === 'glide' && Fl.seqCur?.gliding) {
+        const cur = Fl.seqCur.index;
+        const a = pts[(cur - 1 + N) % N], b = pts[cur];
+        g.strokeStyle = 'rgba(255,255,255,0.8)';
+        g.lineWidth = 1.4 * dpr;
+        g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+      }
+      for (let i = 0; i < N; i++) {
+        const [wx, wy] = pts[i];
+        const active = Fl.seqCur?.index === i;
+        if (active) {
+          g.fillStyle = 'rgba(255,255,255,0.95)';
+          g.fillRect(wx - 2 * dpr, wy - 2 * dpr, 4 * dpr, 4 * dpr);
+        } else {
+          g.strokeStyle = 'rgba(232,236,238,0.55)';
+          g.lineWidth = 1 * dpr;
+          g.strokeRect(wx - 1.5 * dpr, wy - 1.5 * dpr, 3 * dpr, 3 * dpr);
+        }
+      }
+    }
     const P = Fl.polar(Fl.pos, 0);
     const sx = toX(Fl.pos[0]), sy = toY(Math.min(rMax, P.r));
     const sr = (Fl.R / (x1 - x0)) * mw;
@@ -965,7 +1003,10 @@ export const view = {
     g.font = `${Math.round(8 * dpr)}px "IBM Plex Mono", ui-monospace, monospace`;
     g.fillStyle = 'rgba(232,236,238,0.6)';
     g.textBaseline = 'top';
-    g.fillText(`SIDE VIEW · AXIS × RADIUS · ${Fl.autopilot ? 'AUTOPILOT' : 'MANUAL'}`, mx, my - 12 * dpr);
+    const modeLabel = Fl.seqOn
+      ? (Fl.paused() ? 'SEQ PAUSED' : `SEQ ${Fl.seqTransition.toUpperCase()}`)
+      : (Fl.autopilot ? 'AUTOPILOT' : 'MANUAL');
+    g.fillText(`SIDE VIEW · AXIS × RADIUS · ${modeLabel}`, mx, my - 12 * dpr);
     g.restore();
   },
 

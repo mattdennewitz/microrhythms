@@ -382,3 +382,250 @@ test('AS PLAYED replay holds pre-jump pose until teleport and never ramps across
   near(ctx.poseAt(1, true).pos, prePose.pos);
   near(ctx.poseAt(1, false).pos, postPos);
 });
+
+test('generateSeq is deterministic, has 6-10 steps, non-monotonic beat lengths in [1,6], and valid belt spots', (t) => {
+  fixture(t);
+  view.extrude = 0.6; view.extrudeTarget = 0.6;
+  const a = flight.generateSeq(1337).map((s) => ({ ...s, pos: s.pos.slice(), fwd: s.fwd.slice() }));
+  const b = flight.generateSeq(1337).map((s) => ({ ...s, pos: s.pos.slice(), fwd: s.fwd.slice() }));
+  assert.deepEqual(a, b);
+  assert.ok(a.length >= 6 && a.length <= 10, `step count ${a.length}`);
+  const lengths = a.map((s) => s.beats);
+  for (const len of lengths) assert.ok(len >= 1 && len <= 6, `unexpected beat length ${len}`);
+  const nonDec = lengths.every((v, i) => i === 0 || v >= lengths[i - 1]);
+  const nonInc = lengths.every((v, i) => i === 0 || v <= lengths[i - 1]);
+  assert.ok(!(nonDec || nonInc), `lengths must not be monotonic: ${lengths}`);
+  const bh = view.beltHalf();
+  for (const step of a) {
+    const p = stack.plates[step.plate];
+    const X = view.plateX(p);
+    const r = Math.hypot(step.pos[1], step.pos[2]);
+    assert.ok(Math.abs(step.pos[0] - X) <= bh + 1e-9);
+    assert.ok(r >= Math.max(0.12, p.rIn) - 1e-9 && r <= p.rOut + 1e-9);
+    assert.ok(Math.abs(Math.hypot(...step.fwd) - 1) < 1e-6);
+  }
+});
+
+test('flight.schedule in JUMP mode produces zero intermediate hits mid-window while GLIDE sweeps intermediate plates', (t) => {
+  fixture(t);
+  const p0 = stack.plates[0], pMid = stack.plates[3], pFar = stack.plates[6];
+  stack.plates.forEach((p) => { p.mute = !(p === p0 || p === pMid || p === pFar); p.chips = []; p.motion = [{ b0: 0, phi0: 0, w: 0 }]; });
+  Object.assign(p0, { x: -3, rIn: 0.4, rOut: 0.8 });
+  Object.assign(pMid, { x: 0, rIn: 0.4, rOut: 0.8 });
+  Object.assign(pFar, { x: 3, rIn: 0.4, rOut: 0.8 });
+  // Place chips along the cylindrical path at r = 0.6, angle = 0 (y = 0, z = -0.6)
+  // Give pMid non-zero rotation so the stationary chip sweeps past the ship during glide.
+  const chipMid = { ...stack.plates[3].dust[0], key: 0, track: 0, sector: 0, angle: 0, radius: 0.6, uDepth: 0.5, fx: null };
+  pMid.chips = [chipMid];
+  pMid.motion = [{ b0: 0, phi0: -2.8, w: 2 }];
+
+  view.sep = 1; view.extrude = 0;
+  Object.assign(flight, {
+    on: true, autopilot: false, seqOn: true, R: 0.25, headMix: 0, sensorGain: 1, thrust: 1,
+    seqSteps: [
+      { plate: 0, pos: [-3, 0, -0.6], fwd: [1, 0, 0], beats: 1, startBeat: 0 },
+      { plate: 6, pos: [3, 0, -0.6], fwd: [1, 0, 0], beats: 2, startBeat: 1 },
+    ],
+    seqTotalBeats: 3,
+    seqAnchor: { b0: 0, phase0: 0, speed: 1 },
+    prevSeqAnchor: null,
+    seqSkipFirstGlide: false,
+  });
+
+  const runSchedule = (transition) => {
+    flight.seqTransition = transition;
+    const fired = [];
+    const E = {
+      offline: false,
+      sensorCursor: null,
+      shipWin: null,
+      motions: null,
+      onlyPlate: null,
+      timeAtBeat: (B) => 10 + B,
+      beatAt: (tClock) => tClock - 10,
+      plates: () => [pMid],
+      restAt: () => false,
+      fire: (p, c, tFire, _h, B) => fired.push({ p, c, tFire, B }),
+    };
+    const fc = flight.liveCtx();
+    flight.schedule(E, 0, 2, fc);
+    return fired;
+  };
+
+  const jumpHits = runSchedule('jump');
+  assert.equal(jumpHits.length, 0, 'JUMP must never sweep intermediate plates mid-window');
+
+  const glideHits = runSchedule('glide');
+  assert.ok(glideHits.length > 0, 'GLIDE must sweep and fire intermediate plates between step 0 and step 1');
+  assert.ok(glideHits[0].B >= 1 && glideHits[0].B < 1.8, `expected hit during glide leg, got beat ${glideHits[0].B}`);
+});
+
+test('seq JUMP exportCtx(loop) and exportCtx(tail) preserve jump boundaries and freeze immutable snapshots', (t) => {
+  fixture(t);
+  engine.bpm = 120;
+  engine.clock = [{ t0: 10, b0: 0, bps: 2 }]; // 120 BPM => 2 beats/s
+  flight.thrust = 1;
+  flight.generateSeq(4242);
+  flight.engageSeq(false);
+  flight.setSeqTransition('jump');
+  flight.seqSteps = [
+    { plate: 0, pos: [-3, 0, -0.5], fwd: [1, 0, 0], beats: 1, startBeat: 0 },
+    { plate: 6, pos: [3, 0, -0.8], fwd: [-1, 0, 0], beats: 2, startBeat: 1 },
+  ];
+  flight.seqTotalBeats = 3;
+  flight.seqAnchor = { b0: 0, phase0: 0, speed: 1 };
+  flight.histStart();
+  engine.ctx.currentTime = 10;
+
+  const loopCtx = flight.exportCtx('loop');
+  const tailCtx = flight.exportCtx('tail');
+  assert.equal(loopCtx.moving, true);
+  assert.equal(tailCtx.moving, true);
+  // At 2 beats/s, step 0->1 boundary is at tOff = 0.5 s (beat 1).
+  near(loopCtx.shipAt(0.5, true), [-3, 0, -0.5]);
+  near(loopCtx.shipAt(0.5, false), [3, 0, -0.8]);
+  near(loopCtx.poseAt(0.5, true).pos, [-3, 0, -0.5]);
+  near(loopCtx.poseAt(0.5, false).pos, [3, 0, -0.8]);
+  assert.ok(loopCtx.knotsIn(0, 2).some((k) => Math.abs(k - 0.5) < 1e-9));
+  assert.ok(tailCtx.knotsIn(0, 2).some((k) => Math.abs(k - 0.5) < 1e-9));
+
+  const snapLoopPos = loopCtx.shipAt(0.6).slice();
+  const snapTailPos = tailCtx.shipAt(0.6).slice();
+  // Mutating / re-rolling / disengaging live sequencer must not affect frozen contexts.
+  flight.rerollSeq();
+  flight.disengageSeq();
+  flight.pos.fill(99);
+  near(loopCtx.shipAt(0.6), snapLoopPos);
+  near(tailCtx.shipAt(0.6), snapTailPos);
+
+  // Also test non-zero startPhase in LOOP when playing
+  engine.ctx.currentTime = 10.25; // songBeat = 0.5
+  flight.engageSeq(false);
+  flight.setSeqTransition('jump');
+  flight.seqSteps = [
+    { plate: 0, pos: [-3, 0, -0.5], fwd: [1, 0, 0], beats: 1, startBeat: 0 },
+    { plate: 6, pos: [3, 0, -0.8], fwd: [-1, 0, 0], beats: 2, startBeat: 1 },
+  ];
+  flight.seqTotalBeats = 3;
+  flight.seqAnchor = { b0: 0, phase0: 0, speed: 1 };
+  const midLoop = flight.exportCtx('loop');
+  near(midLoop.shipAt(0.25, true), [-3, 0, -0.5]);
+  near(midLoop.shipAt(0.25, false), [3, 0, -0.8]);
+
+  // Stopped AS PLAYED also predicts along the active sequence
+  engine.playing = false;
+  flight.engageSeq(false);
+  flight.seqSteps = [
+    { plate: 0, pos: [-2, 0, -0.5], fwd: [1, 0, 0], beats: 1, startBeat: 0 },
+    { plate: 6, pos: [2, 0, -0.7], fwd: [-1, 0, 0], beats: 2, startBeat: 1 },
+  ];
+  flight.seqTotalBeats = 3;
+  flight.seqAnchor = { b0: 0, phase0: 0, speed: 1 };
+  const stoppedTail = flight.exportCtx('tail');
+  assert.equal(stoppedTail.moving, true);
+  near(stoppedTail.shipAt(0.5, true), [-2, 0, -0.5]);
+  near(stoppedTail.shipAt(0.5, false), [2, 0, -0.7]);
+});
+
+test('seqGlide = 1 glides continuously across long steps without 1.5B cap, preserves C0 boundaries, and supports slow 0.05x speed', (t) => {
+  fixture(t);
+  engine.bpm = 120;
+  engine.clock = [{ t0: 10, b0: 0, bps: 2 }]; // 2 beats/s
+  flight.thrust = 1;
+  flight.generateSeq(77);
+  flight.engageSeq(false);
+  flight.setSeqTransition('glide');
+  flight.setSeqGlide(1);
+  flight.seqSteps = [
+    { plate: 0, pos: [-3, 0, -0.5], fwd: [1, 0, 0], beats: 2, startBeat: 0 },
+    { plate: 6, pos: [3, 0, -0.5], fwd: [1, 0, 0], beats: 6, startBeat: 2 },
+  ];
+  flight.seqTotalBeats = 8;
+  flight.seqAnchor = { b0: 0, phase0: 0, speed: 1 };
+  flight.seqSkipFirstGlide = false;
+
+  // At beat 7.5 (local = 5.5 in a 6-beat step), the old 1.5B cap would have stopped;
+  // with seqGlide = 1 it is still mid-glide between -3 and +3.
+  const mid = flight.seqEvalAtBeat(7.5);
+  assert.equal(mid.stepIndex, 1);
+  assert.equal(mid.gliding, true);
+  assert.ok(mid.pos[0] > -3 && mid.pos[0] < 3, `expected mid-glide x, got ${mid.pos[0]}`);
+
+  // C0 continuity at the step boundary (beat 2) and end of full-step glide (beat 8)
+  near(flight.seqEvalAtBeat(2, true).pos, [-3, 0, -0.5], 1e-9);
+  near(flight.seqEvalAtBeat(2, false).pos, [-3, 0, -0.5], 1e-9);
+  near(flight.seqEvalAtBeat(8, true).pos, [3, 0, -0.5], 1e-9);
+  near(flight.seqEvalAtBeat(8, false).pos, [3, 0, -0.5], 1e-9);
+
+  // LOOP snapshot freezes seqGlide independently of later live edits
+  engine.ctx.currentTime = 10; // beat 0
+  const loopCtx = flight.exportCtx('loop');
+  flight.setSeqGlide(0.2);
+  // At tOff = 3.75s (beat 7.5), frozen seqGlide = 1 is still gliding across step 1.
+  const frozenX = loopCtx.shipAt(3.75)[0];
+  assert.ok(frozenX > -3 && frozenX < 3, `frozen LOOP should preserve seqGlide=1, got x=${frozenX}`);
+
+  // Slow 0.05x speed scales phase progression 20x slower
+  flight.setSeqGlide(1);
+  flight.setThrust(0.05);
+  assert.equal(flight.thrust, 0.05);
+  flight.seqAnchor = { b0: 0, phase0: 0, speed: flight.thrust };
+  flight.prevSeqAnchor = null;
+  assert.ok(Math.abs(flight.seqPhaseAtBeat(20) - 1) < 1e-9);
+});
+
+test('seqSkipFirstGlide stays suppressed across step 0 when stopped/toggling or raising glide, and reanchorSeq ignores horizon jumps', (t) => {
+  fixture(t);
+  engine.playing = false;
+  flight.thrust = 1;
+  flight.setSeqTransition('jump');
+  flight.setSeqGlide(0.4);
+  flight.engageSeq(false);
+  flight.seqSteps = [
+    { plate: 0, pos: [-3, 0, -0.5], fwd: [1, 0, 0], beats: 4, startBeat: 0 },
+    { plate: 6, pos: [3, 0, -0.5], fwd: [1, 0, 0], beats: 4, startBeat: 4 },
+  ];
+  flight.seqTotalBeats = 8;
+  flight.pos = flight.seqSteps[0].pos.slice();
+
+  // Stopped: engageSeq in JUMP -> update -> switch to GLIDE -> update must stay at step 0, not snap to step N-1
+  flight.update();
+  flight.setSeqTransition('glide');
+  flight.update();
+  near(flight.pos, [-3, 0, -0.5], 1e-9);
+  assert.equal(flight.seqSkipFirstGlide, true);
+
+  // Playing pass 1: raising glide past initial glide window while still in step 0 must stay at step 0
+  engine.playing = true;
+  engine.clock = [{ t0: 10, b0: 0, bps: 2 }];
+  engine.ctx.currentTime = 11.25; // songBeat = 2.5 (< step 0's 4 beats, > 4 * 0.4 = 1.6)
+  engine.lastScheduled = 11.25;
+  flight.seqAnchor = { b0: 0, phase0: 0, speed: 1 };
+  flight.prevSeqAnchor = null;
+  flight.update();
+  assert.equal(flight.seqSkipFirstGlide, true);
+  flight.setSeqGlide(1);
+  flight.update();
+  near(flight.pos, [-3, 0, -0.5], 1e-9);
+
+  // Cycle 1+ (phase >= seqTotalBeats) clears seqSkipFirstGlide and glides into step 0 normally
+  engine.ctx.currentTime = 12.2; // songBeat = 4.4 -> enters step 1 (>= step 0's 4 beats)
+  flight.update();
+  assert.equal(flight.seqSkipFirstGlide, false);
+  const wrapMid = flight.seqEvalAtBeat(8.5);
+  assert.equal(wrapMid.stepIndex, 0);
+  assert.equal(wrapMid.gliding, true);
+  assert.ok(wrapMid.pos[0] > -3 && wrapMid.pos[0] < 3);
+
+  // Rapid setThrust calls while playing (visualBeat < horizonBeat) must not jump visual phase to horizon
+  engine.ctx.currentTime = 10.5; // visualBeat = 1.0
+  engine.lastScheduled = 10.75; // horizonBeat = 1.5
+  flight.seqAnchor = { b0: 0, phase0: 0, speed: 1 };
+  flight.prevSeqAnchor = null;
+  const beforeVisual = flight.seqPhaseAtBeat(1.0);
+  flight.setThrust(0.5);
+  flight.setThrust(0.2);
+  flight.setThrust(0.05);
+  const afterVisual = flight.seqPhaseAtBeat(1.0);
+  assert.ok(Math.abs(afterVisual - beforeVisual) < 1e-9, `expected visual phase ${beforeVisual}, got ${afterVisual}`);
+});

@@ -956,7 +956,7 @@ export const engine = {
         for (let c = Math.floor(-warm / period); warm + c * period < total; c++) {
           for (let i = 0; i < lp.poses.length; i++) {
             const f = lp.poses[i], at = warm + c * period + f.time / lp.seconds * period;
-            if (at >= 0 && at < total) setPose(f.pose, at, i !== 0, f.tones);
+            if (at >= 0 && at < total) setPose(f.pose, at, i !== 0 && !f.cut, f.tones);
           }
         }
       }

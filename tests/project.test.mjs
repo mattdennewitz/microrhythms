@@ -33,7 +33,12 @@ beforeEach((t) => {
     panModel: 'HRTF', earMode: 'camera', evolveAmount: 0, fxOn: true, fxWet: 0.5, rollSeed: 0xdeadbeef,
   });
   Object.assign(view, { sep: 1.25, sepTarget: 1.25, extrude: 0, extrudeTarget: 0, extrudeShape: 'belt', mode: 'ORBIT', autoOrbit: true, dragYaw: 0, dragPitch: 0, zoom: 1 });
-  Object.assign(flight, { on: false, saved: null, R: 0.38, sensorGain: 1, headMix: 0.3, falloff: 0.32, thrust: 1, useChance: false });
+  Object.assign(flight, {
+    on: false, saved: null, seqOn: false, savedSeqOn: false, seqTransition: 'jump', seqGlide: 0.4,
+    seqSteps: [], seqTotalBeats: 0, seqSeed: 0, seqAnchor: { b0: 0, phase0: 0, speed: 1 },
+    prevSeqAnchor: null, lastSeqPhase: 0, seqSkipFirstGlide: false, seqCur: null,
+    R: 0.38, sensorGain: 1, headMix: 0.3, falloff: 0.32, thrust: 1, useChance: false,
+  });
   Object.assign(exporter, { phrases: 1, mode: 'tail' });
   sounds.list = []; sounds.nextId = 1; sounds.listeners.clear();
   sounds.add('GLASS', buffer(), true, false);
@@ -783,4 +788,125 @@ test('v1 JSON roundtrip preserves extrusion settings, legacy v1 omits them clean
     corrupt(bad);
     assert.throws(() => validateProject(bad), /invalid project/);
   }
+});
+
+test('v1 JSON roundtrip preserves teleport sequencer state, legacy v1 resets it, and invalid seq payloads are rejected', () => {
+  flight.engageSeq(false);
+  flight.setSeqTransition('glide');
+  flight.setSeqGlide(1);
+  flight.setThrust(0.05);
+  const saved = JSON.parse(JSON.stringify(project.serialize()));
+  assert.equal(saved.flight.on, true);
+  assert.equal(saved.flight.thrust, 0.05);
+  assert.equal(saved.flight.seq.on, true);
+  assert.equal(saved.flight.seq.transition, 'glide');
+  assert.equal(saved.flight.seq.glide, 1);
+  assert.ok(saved.flight.seq.steps.length >= 6);
+  assert.doesNotThrow(() => validateProject(saved));
+
+  flight.disengageSeq();
+  flight.exit();
+  flight.seqSteps = [];
+  flight.seqTotalBeats = 0;
+  flight.seqGlide = 0.4;
+  flight.thrust = 1;
+  project.apply(saved);
+  assert.equal(flight.on, true);
+  assert.equal(flight.thrust, 0.05);
+  assert.equal(flight.seqOn, true);
+  assert.equal(flight.seqTransition, 'glide');
+  assert.equal(flight.seqGlide, 1);
+  assert.equal(flight.seqSteps.length, saved.flight.seq.steps.length);
+
+  // Legacy v1 without flight.seq opens cleanly and resets sequencer
+  const legacy = structuredClone(saved);
+  delete legacy.flight.seq;
+  assert.doesNotThrow(() => validateProject(legacy));
+  project.apply(legacy);
+  assert.equal(flight.seqOn, false);
+  assert.equal(flight.seqSteps.length, 0);
+  assert.equal(flight.seqTransition, 'jump');
+  assert.equal(flight.seqGlide, 0.4);
+
+  // Legacy v1 with flight.seq but without glide defaults seqGlide to 0.4
+  const noGlide = structuredClone(saved);
+  delete noGlide.flight.seq.glide;
+  assert.doesNotThrow(() => validateProject(noGlide));
+  project.apply(noGlide);
+  assert.equal(flight.seqGlide, 0.4);
+
+  // Invalid flight.seq / thrust variants are rejected before mutating machine
+  for (const corrupt of [
+    (p) => { p.flight.seq.transition = 'other'; },
+    (p) => { p.flight.seq.glide = 0.05; },
+    (p) => { p.flight.seq.glide = 1.1; },
+    (p) => { p.flight.seq.glide = undefined; },
+    (p) => { p.flight.thrust = 0.04; },
+    (p) => { p.flight.seq.steps[0].plate = 7; },
+    (p) => { p.flight.seq.steps[0].beats = 0; },
+    (p) => { p.flight.seq.steps[0].fwd = [0, 0, 0]; },
+    (p) => { p.flight.seq.on = true; p.flight.seq.steps = []; },
+    (p) => { p.flight.seq = undefined; },
+  ]) {
+    const bad = structuredClone(saved);
+    corrupt(bad);
+    assert.throws(() => validateProject(bad), /invalid project/);
+  }
+});
+
+test('plate grainMs accepts values up to 1000 ms and rejects out-of-range values', () => {
+  for (const grainMs of [750, 1000]) {
+    stack.plates[0].grainMs = grainMs;
+    const saved = JSON.parse(JSON.stringify(project.serialize()));
+    assert.doesNotThrow(() => validateProject(saved));
+    stack.plates[0].grainMs = 60;
+    project.apply(saved);
+    assert.equal(stack.plates[0].grainMs, grainMs);
+  }
+
+  const base = project.serialize();
+  for (const invalid of [4, 1001]) {
+    const bad = structuredClone(base);
+    bad.plates[0].grainMs = invalid;
+    assert.throws(() => validateProject(bad), /invalid project/);
+  }
+});
+
+test('landing while playing in SEQ mode preserves sequence phase across project save and open', (t) => {
+  const prevCtx = engine.ctx;
+  const prevClock = engine.clock;
+  const prevLastScheduled = engine.lastScheduled;
+  t.after(() => {
+    engine.ctx = prevCtx;
+    engine.clock = prevClock;
+    engine.lastScheduled = prevLastScheduled;
+  });
+  engine.ctx = { currentTime: 10, outputLatency: 0, baseLatency: 0 };
+  engine.clock = [{ t0: 10, b0: 0, bps: 2 }]; // 120 BPM => 2 beats/s
+  engine.lastScheduled = 10;
+  engine.playing = true;
+  flight.engageSeq(false);
+  flight.setSeqTransition('glide');
+  flight.setSeqGlide(0.75);
+  flight.seqAnchor = { b0: 0, phase0: 0, speed: 1 };
+  engine.ctx.currentTime = 11.25; // songBeat = 2.5
+
+  flight.exit();
+  assert.equal(flight.on, false);
+  assert.equal(flight.savedSeqOn, true);
+  assert.ok(Math.abs(flight.lastSeqPhase - 2.5) < 1e-9);
+
+  const saved = JSON.parse(JSON.stringify(project.serialize()));
+  assert.equal(saved.flight.on, false);
+  assert.equal(saved.flight.seq.on, true);
+  assert.ok(Math.abs(saved.flight.seq.phase - 2.5) < 1e-9);
+
+  engine.playing = false;
+  engine.ctx = null;
+  flight.seqAnchor = { b0: 0, phase0: 0, speed: 1 };
+  flight.lastSeqPhase = 0;
+  project.apply(saved);
+  assert.equal(flight.savedSeqOn, true);
+  assert.ok(Math.abs(flight.lastSeqPhase - 2.5) < 1e-9);
+  assert.ok(Math.abs(flight.seqAnchor.phase0 - 2.5) < 1e-9);
 });
